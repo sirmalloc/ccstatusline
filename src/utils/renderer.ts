@@ -1118,6 +1118,25 @@ export function renderStatusLine(
         return false;
     };
 
+    // Theme slots follow powerline's cycling: a merge shares the current slot
+    // only while it reaches the next rendered widget, so a separator boundary,
+    // an unmerged empty widget, or the end of the line all end the slot.
+    const mergeReachesNextRenderedWidget = (index: number): boolean => {
+        for (let j = index + 1; j < widgets.length; j++) {
+            const next = widgets[j];
+            if (!next)
+                continue;
+            if (next.type === 'separator' || next.type === 'flex-separator')
+                return false;
+            if (preRenderedWidgets[j]?.content)
+                return true;
+            if (!next.merge)
+                return false;
+        }
+
+        return false;
+    };
+
     // Build elements based on configured widgets
     for (let i = 0; i < widgets.length; i++) {
         const widget = widgets[i];
@@ -1230,6 +1249,11 @@ export function renderStatusLine(
             }
 
             if (widgetText) {
+                // Same slot rule as powerline: the slot advances unless the
+                // merge truly reaches the next rendered widget (past empty
+                // widgets, across a separator); the render-side mergesWithNext
+                // below keeps the broader merge for separators and padding.
+                const slotContinues = Boolean(widget.merge) && mergeReachesNextRenderedWidget(i);
                 const themedFg = regularThemePalette
                     ? regularThemePalette[themeColorIndex % regularThemePalette.length]
                     : undefined;
@@ -1276,7 +1300,7 @@ export function renderStatusLine(
                         mergesWithNext: Boolean(widget.merge) && !mergeEndsAtEmptyWidget(i)
                     });
                 }
-                if (!widget.merge)
+                if (!slotContinues)
                     themeColorIndex++;
             }
         } catch {

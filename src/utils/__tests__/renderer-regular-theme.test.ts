@@ -119,6 +119,19 @@ describe('renderer regular-mode theme', () => {
         expect(line).not.toContain(fg('hex:F8F8F2')); // both merged widgets share slot 0
     });
 
+    // Powerline parity: a merge that ends at a separator (or an empty tail)
+    // still ends the slot, so the widget after the separator gets its own color.
+    it('ends the palette slot at a merge into a separator', () => {
+        const line = renderWidgets(themedSettings('dracula'), [
+            { id: '1', type: 'custom-text', customText: 'A', merge: true },
+            { id: '2', type: 'separator', character: ' | ' },
+            { id: '3', type: 'custom-text', customText: 'B' }
+        ]);
+
+        expect(line).toContain(fg('hex:BD93F9'));
+        expect(line).toContain(fg('hex:F8F8F2')); // post-separator widget starts slot 1
+    });
+
     it('leaves default colors when theme is absent, custom, or unknown', () => {
         const widgets: WidgetItem[] = [{ id: '1', type: 'custom-text', customText: 'A' }];
 
