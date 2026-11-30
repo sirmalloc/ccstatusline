@@ -273,6 +273,14 @@ function writeFailureLock(): void {
     }
 }
 
+function existsAsNonDirectory(filePath: string): boolean {
+    try {
+        return !fs.lstatSync(filePath).isDirectory();
+    } catch {
+        return false;
+    }
+}
+
 // Publish a nonempty directory atomically. Renaming another directory onto it
 // fails while it is occupied, so only one process can acquire the fetch lock.
 // Each claim has a unique marker: stale cleanup removes that marker and uses
@@ -281,6 +289,9 @@ function acquireFetchLock(nowMs: number): string | null {
     let stagingDir: string | undefined;
     try {
         ensureCacheDirExists();
+        if (existsAsNonDirectory(FETCH_LOCK_DIR)) {
+            return null;
+        }
         stagingDir = fs.mkdtempSync(`${FETCH_LOCK_DIR}-`);
         const owner = path.basename(stagingDir);
         fs.writeFileSync(path.join(stagingDir, owner), '');
@@ -291,14 +302,17 @@ function acquireFetchLock(nowMs: number): string | null {
                 return owner;
             } catch (error) {
                 const code = (error as NodeJS.ErrnoException).code;
-                if (code !== 'EEXIST' && code !== 'ENOTEMPTY') {
+                if (code !== 'EEXIST' && code !== 'ENOTEMPTY' && code !== 'EPERM' && code !== 'EACCES') {
                     return null;
                 }
             }
 
             const [existingOwner] = fs.readdirSync(FETCH_LOCK_DIR);
-            if (!existingOwner
-                || isWithinAge(Math.floor(fs.statSync(path.join(FETCH_LOCK_DIR, existingOwner)).mtimeMs / 1000), Math.floor(nowMs / 1000), FAILURE_BACKOFF)) {
+            if (!existingOwner) {
+                fs.rmdirSync(FETCH_LOCK_DIR);
+                continue;
+            }
+            if (isWithinAge(Math.floor(fs.statSync(path.join(FETCH_LOCK_DIR, existingOwner)).mtimeMs / 1000), Math.floor(nowMs / 1000), FAILURE_BACKOFF)) {
                 return null;
             }
             clearOwnFetchLock(existingOwner);
