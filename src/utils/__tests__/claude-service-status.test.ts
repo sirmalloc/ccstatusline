@@ -414,6 +414,12 @@ mutableFs.renameSync = (source, destination) => {
     if (process.env.TEST_BARRIER === 'publish' && String(destination).endsWith('/claude-status.inflight')) {
         waitAtBarrier();
     }
+    if (process.env.TEST_WINDOWS_RENAME === '1' && fs.existsSync(destination)) {
+        if (fs.statSync(destination).isDirectory()) {
+            throw Object.assign(new Error('EPERM: operation not permitted, rename'), { code: 'EPERM' });
+        }
+        originalUnlink(destination);
+    }
     return originalRename(source, destination);
 };
 mutableFs.unlinkSync = (file) => {
@@ -476,13 +482,14 @@ process.stdout.write(JSON.stringify({ result, requestCount, homedir: os.homedir(
 `;
     fs.writeFileSync(probeScriptPath, probeScript);
 
-    function runProbe(options: { hold?: boolean; fail?: boolean; indicator?: string; barrier?: 'publish' | 'reclaim' }): Promise<StatusProbeResult> {
+    function runProbe(options: { hold?: boolean; fail?: boolean; indicator?: string; barrier?: 'publish' | 'reclaim'; windowsRename?: boolean }): Promise<StatusProbeResult> {
         const env: NodeJS.ProcessEnv = {
             ...process.env,
             HOME: home,
             USERPROFILE: home,
             TEST_HOLD: options.hold ? '1' : '0',
             TEST_FAIL: options.fail ? '1' : '0',
+            TEST_WINDOWS_RENAME: options.windowsRename ? '1' : '0',
             TEST_INDICATOR: options.indicator ?? 'none',
             TEST_IN_FLIGHT_FILE: inFlightFile,
             TEST_RELEASE_FILE: releaseFile,
@@ -579,8 +586,8 @@ describe('claude-status fetch lock across processes', () => {
         expect(fs.existsSync(harness.fetchLockDir)).toBe(false);
     }, 30000);
 
-    it('allows only one fetch when processes reach acquisition simultaneously', async () => {
-        const probes = Array.from({ length: 4 }, () => harness.runProbe({ hold: true, barrier: 'publish' }));
+    it.each([false, true])('allows only one fetch when processes reach acquisition simultaneously (Windows rename: %s)', async (windowsRename) => {
+        const probes = Array.from({ length: 4 }, () => harness.runProbe({ hold: true, barrier: 'publish', windowsRename }));
         try {
             await harness.waitForContenders(probes.length);
             harness.releaseContenders();
@@ -598,14 +605,32 @@ describe('claude-status fetch lock across processes', () => {
         expect(fs.existsSync(harness.fetchLockDir)).toBe(false);
     }, 30000);
 
-    it('does not remove a replacement claim when processes reclaim the same expired lock', async () => {
+    it.each([
+        { ageSeconds: 31, windowsRename: false },
+        { ageSeconds: 31, windowsRename: true },
+        { ageSeconds: 6 * 24 * 60 * 60, windowsRename: false },
+        { ageSeconds: 6 * 24 * 60 * 60, windowsRename: true }
+    ])('takes over a claim left $ageSeconds s ago by an interrupted fetch (Windows rename: $windowsRename)', async ({ ageSeconds, windowsRename }) => {
+        fs.mkdirSync(harness.fetchLockDir);
+        const marker = path.join(harness.fetchLockDir, 'expired-owner');
+        fs.writeFileSync(marker, '');
+        const expired = new Date(Date.now() - ageSeconds * 1000);
+        fs.utimesSync(marker, expired, expired);
+
+        const result = await harness.runProbe({ windowsRename });
+        expect(result.requestCount).toBe(1);
+        expect(result.result).toEqual({ indicator: 'none' });
+        expect(fs.existsSync(harness.fetchLockDir)).toBe(false);
+    }, 30000);
+
+    it.each([false, true])('does not remove a replacement claim when processes reclaim the same expired lock (Windows rename: %s)', async (windowsRename) => {
         fs.mkdirSync(harness.fetchLockDir);
         const marker = path.join(harness.fetchLockDir, 'expired-owner');
         fs.writeFileSync(marker, '');
         const expired = new Date(Date.now() - 31000);
         fs.utimesSync(marker, expired, expired);
 
-        const probes = Array.from({ length: 4 }, () => harness.runProbe({ hold: true, barrier: 'reclaim' }));
+        const probes = Array.from({ length: 4 }, () => harness.runProbe({ hold: true, barrier: 'reclaim', windowsRename }));
         try {
             await harness.waitForContenders(probes.length);
             harness.releaseContenders();
@@ -637,9 +662,9 @@ describe('claude-status fetch lock across processes', () => {
         expect(fs.existsSync(harness.fetchLockDir)).toBe(false);
     }, 30000);
 
-    it('recovers an empty claim directory left by interrupted cleanup', async () => {
+    it.each([false, true])('recovers an empty claim directory left by interrupted cleanup (Windows rename: %s)', async (windowsRename) => {
         fs.mkdirSync(harness.fetchLockDir);
-        const result = await harness.runProbe({});
+        const result = await harness.runProbe({ windowsRename });
         expect(result.requestCount).toBe(1);
         expect(result.result).toEqual({ indicator: 'none' });
         expect(fs.existsSync(harness.fetchLockDir)).toBe(false);
@@ -666,9 +691,9 @@ describe('claude-status fetch lock across processes', () => {
         expect(retry.result).toEqual({ indicator: 'minor' });
     }, 30000);
 
-    it('serves stale data when it cannot acquire the fetch lock', async () => {
+    it.each([false, true])('serves stale data when it cannot acquire the fetch lock (Windows rename: %s)', async (windowsRename) => {
         fs.writeFileSync(harness.fetchLockDir, 'not a directory');
-        const result = await harness.runProbe({});
+        const result = await harness.runProbe({ windowsRename });
         expect(result.requestCount).toBe(0);
         expect(result.result).toEqual({ indicator: 'minor' });
     }, 30000);
