@@ -63,6 +63,7 @@ export { OutputSpeedWidget } from './OutputSpeed';
 export { TotalSpeedWidget } from './TotalSpeed';
 export { FreeMemoryWidget } from './FreeMemory';
 export { SessionNameWidget } from './SessionName';
+export { AgentNameWidget } from './AgentName';
 export { SessionUsageWidget } from './SessionUsage';
 export { BlockForecastWidget } from './BlockForecast';
 export { BlockLimitTimerWidget } from './BlockLimitTimer';

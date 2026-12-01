@@ -17,6 +17,7 @@ import {
     CCSTATUSLINE_COMMANDS,
     buildStatusLineCommand,
     classifyInstallation,
+    getAgentName,
     getAutoCompactConfig,
     getClaudeCodeVersion,
     getClaudeJsonPath,
@@ -1324,13 +1325,13 @@ describe('getSandboxConfig', () => {
     });
 });
 
-describe('getRemoteControlStatus', () => {
-    function writeSessionFile(name: string, content: string): void {
-        const sessionsDir = path.join(testClaudeConfigDir, 'sessions');
-        fs.mkdirSync(sessionsDir, { recursive: true });
-        fs.writeFileSync(path.join(sessionsDir, name), content, 'utf-8');
-    }
+function writeSessionFile(name: string, content: string): void {
+    const sessionsDir = path.join(testClaudeConfigDir, 'sessions');
+    fs.mkdirSync(sessionsDir, { recursive: true });
+    fs.writeFileSync(path.join(sessionsDir, name), content, 'utf-8');
+}
 
+describe('getRemoteControlStatus', () => {
     it('returns null without a session id', () => {
         writeSessionFile('1.json', JSON.stringify({ sessionId: '', bridgeSessionId: 'bridge-1' }));
 
@@ -1370,5 +1371,64 @@ describe('getRemoteControlStatus', () => {
         writeSessionFile('other.json', JSON.stringify({ sessionId: 'session-b', bridgeSessionId: 'bridge-b' }));
 
         expect(getRemoteControlStatus('session-a')).toBeNull();
+    });
+
+    it('reads the most recently updated manifest when a session id appears twice', () => {
+        writeSessionFile('100.json', JSON.stringify({ sessionId: 'session-a', bridgeSessionId: 'bridge-a', updatedAt: 2000 }));
+        writeSessionFile('200.json', JSON.stringify({ sessionId: 'session-a', bridgeSessionId: null, updatedAt: 1000 }));
+
+        expect(getRemoteControlStatus('session-a')).toEqual({ enabled: true });
+    });
+
+    it('ignores a wrong-typed name or updatedAt', () => {
+        writeSessionFile('100.json', JSON.stringify({ sessionId: 'session-a', bridgeSessionId: 'bridge-a', name: 7, updatedAt: '2026-11-30' }));
+
+        expect(getRemoteControlStatus('session-a')).toEqual({ enabled: true });
+    });
+});
+
+describe('getAgentName', () => {
+    it('returns null without a session id', () => {
+        writeSessionFile('1.json', JSON.stringify({ sessionId: '', name: 'agent-1' }));
+
+        expect(getAgentName(undefined)).toBeNull();
+    });
+
+    it('returns null when the sessions directory does not exist', () => {
+        expect(getAgentName('session-a')).toBeNull();
+    });
+
+    it('returns the name of the matching session', () => {
+        writeSessionFile('100.json', JSON.stringify({ sessionId: 'session-b', name: 'other-project-12' }));
+        writeSessionFile('200.json', JSON.stringify({ sessionId: 'session-a', name: 'my-project-42' }));
+
+        expect(getAgentName('session-a')).toBe('my-project-42');
+    });
+
+    it.each([
+        { name: 'missing', manifest: { sessionId: 'session-a' } },
+        { name: 'empty', manifest: { sessionId: 'session-a', name: '' } }
+    ])('returns null when the matching session\'s name is $name', ({ manifest }) => {
+        writeSessionFile('100.json', JSON.stringify(manifest));
+
+        expect(getAgentName('session-a')).toBeNull();
+    });
+
+    it('prefers the most recently updated manifest, treating a missing updatedAt as oldest', () => {
+        writeSessionFile('100.json', JSON.stringify({ sessionId: 'session-a', name: 'undated-name-1' }));
+        writeSessionFile('200.json', JSON.stringify({ sessionId: 'session-a', name: 'renamed-agent', updatedAt: 2000 }));
+        writeSessionFile('300.json', JSON.stringify({ sessionId: 'session-a', name: 'stale-name-3', updatedAt: 1000 }));
+
+        expect(getAgentName('session-a')).toBe('renamed-agent');
+    });
+
+    it('skips manifests that are not objects or are malformed', () => {
+        writeSessionFile('100.json', 'null');
+        writeSessionFile('200.json', '5');
+        writeSessionFile('300.json', '{ "sessionId": "session-a"');
+        writeSessionFile('400.json', JSON.stringify({ sessionId: 'session-a', name: 7 }));
+        writeSessionFile('500.abc.key', 'session-a');
+
+        expect(getAgentName('session-a')).toBeNull();
     });
 });
