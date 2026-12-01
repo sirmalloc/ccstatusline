@@ -817,11 +817,8 @@ function readSessionManifest(filePath: string): SessionManifest | null {
 }
 
 /**
- * Finds the manifest Claude Code writes for a running session at `<config>/sessions/<pid>.json`,
- * matched by `sessionId` so the result describes the current session rather than another
- * concurrent Claude Code process. When a session id appears in more than one file (e.g. a stale
- * file left by a crashed process), the most recently updated file wins.
- * Returns `null` when the sessions directory is missing or no manifest matches.
+ * Finds this session's file in `<config>/sessions/`, matched by `sessionId`. If several files
+ * match, the most recently updated one wins. Returns `null` when none match.
  */
 export function findSessionManifest(sessionId: string | undefined): SessionManifest | null {
     if (!sessionId) {
@@ -880,8 +877,8 @@ export function getRemoteControlStatus(sessionId: string | undefined): { enabled
 }
 
 /**
- * The name other Claude Code sessions use to message this one, or `null` when the session
- * has no manifest or no name.
+ * The name other sessions use to message one another, or `null` when the session has no
+ * file or no name.
  */
 export function getAgentName(sessionId: string | undefined): string | null {
     const name = findSessionManifest(sessionId)?.name;

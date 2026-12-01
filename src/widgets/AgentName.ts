@@ -13,7 +13,7 @@ const LABEL = 'Agent: ';
 
 export class AgentNameWidget implements Widget {
     getDefaultColor(): string { return 'magenta'; }
-    getDescription(): string { return 'Shows the name other Claude Code sessions use to message this one (not the --agent name)'; }
+    getDescription(): string { return 'Shows the name other sessions use to message one another'; }
     getDisplayName(): string { return 'Agent Name'; }
     getCategory(): string { return 'Session'; }
     getLabelPrefix(): string { return LABEL; }
