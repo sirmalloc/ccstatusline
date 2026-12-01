@@ -807,6 +807,36 @@ const SessionManifestSchema = z.object({
 
 type SessionManifest = z.infer<typeof SessionManifestSchema>;
 
+/**
+ * Reads the per-PID session manifests Claude Code writes to `<config>/sessions/<pid>.json`
+ * and returns whether the session matching `sessionId` currently has a remote-control
+ * bridge attached.
+ *
+ * Claude Code writes one file per running interactive session. The `bridgeSessionId`
+ * field is populated when remote control (e.g. the mobile/web bridge) is connected
+ * for that session. Matching by `sessionId` ensures the result reflects the *current*
+ * session rather than any other concurrent Claude Code process.
+ *
+ * Claude Code's observed behavior on disconnect: the field is set to `null` (not removed)
+ * and the file is rewritten within ~1s, so the on-disconnect transition is reflected
+ * promptly at the next status-line refresh.
+ *
+ * - Returns `null` when the sessions directory is missing or no manifest matches —
+ *   widgets should hide themselves in that case rather than render a misleading "off".
+ * - Returns `{ enabled: false }` when the manifest exists but `bridgeSessionId` is
+ *   missing, `null`, or empty (disconnected).
+ * - Returns `{ enabled: true }` when a non-empty `bridgeSessionId` is set.
+ */
+export function getRemoteControlStatus(sessionId: string | undefined): { enabled: boolean } | null {
+    const manifest = findSessionManifest(sessionId);
+    if (manifest === null) {
+        return null;
+    }
+
+    const bridge = manifest.bridgeSessionId;
+    return { enabled: typeof bridge === 'string' && bridge.length > 0 };
+}
+
 function readSessionManifest(filePath: string): SessionManifest | null {
     try {
         const result = SessionManifestSchema.safeParse(JSON.parse(fs.readFileSync(filePath, 'utf-8')));
@@ -850,30 +880,6 @@ export function findSessionManifest(sessionId: string | undefined): SessionManif
     }
 
     return newest;
-}
-
-/**
- * Whether the current session has a remote-control bridge attached (e.g. the mobile/web
- * bridge), read from its session manifest's `bridgeSessionId`.
- *
- * Claude Code's observed behavior on disconnect: the field is set to `null` (not removed)
- * and the file is rewritten within ~1s, so the on-disconnect transition is reflected
- * promptly at the next status-line refresh.
- *
- * - Returns `null` when no manifest matches — widgets should hide themselves in that case
- *   rather than render a misleading "off".
- * - Returns `{ enabled: false }` when the manifest exists but `bridgeSessionId` is
- *   missing, `null`, or empty (disconnected).
- * - Returns `{ enabled: true }` when a non-empty `bridgeSessionId` is set.
- */
-export function getRemoteControlStatus(sessionId: string | undefined): { enabled: boolean } | null {
-    const manifest = findSessionManifest(sessionId);
-    if (manifest === null) {
-        return null;
-    }
-
-    const bridge = manifest.bridgeSessionId;
-    return { enabled: typeof bridge === 'string' && bridge.length > 0 };
 }
 
 /**
