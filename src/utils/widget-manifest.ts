@@ -83,6 +83,7 @@ export const WIDGET_MANIFEST: WidgetManifestEntry[] = [
     { type: 'claude-status', create: () => new widgets.ClaudeStatusWidget() },
     { type: 'sandbox-status', create: () => new widgets.SandboxStatusWidget() },
     { type: 'session-name', create: () => new widgets.SessionNameWidget() },
+    { type: 'agent-name', create: () => new widgets.AgentNameWidget() },
     { type: 'free-memory', create: () => new widgets.FreeMemoryWidget() },
     { type: 'session-usage', create: () => new widgets.SessionUsageWidget() },
     { type: 'block-forecast', create: () => new widgets.BlockForecastWidget() },

@@ -798,10 +798,14 @@ export function getSandboxConfig(cwd: string = process.cwd()): { enabled: boolea
     return anyFileExisted ? { enabled: false } : null;
 }
 
-const RemoteSessionFileSchema = z.object({
+const SessionManifestSchema = z.object({
     sessionId: z.string().optional(),
-    bridgeSessionId: z.string().nullable().optional()
+    name: z.string().optional().catch(undefined),
+    bridgeSessionId: z.string().nullable().optional(),
+    updatedAt: z.number().optional().catch(undefined)
 });
+
+type SessionManifest = z.infer<typeof SessionManifestSchema>;
 
 /**
  * Reads the per-PID session manifests Claude Code writes to `<config>/sessions/<pid>.json`
@@ -824,6 +828,29 @@ const RemoteSessionFileSchema = z.object({
  * - Returns `{ enabled: true }` when a non-empty `bridgeSessionId` is set.
  */
 export function getRemoteControlStatus(sessionId: string | undefined): { enabled: boolean } | null {
+    const manifest = findSessionManifest(sessionId);
+    if (manifest === null) {
+        return null;
+    }
+
+    const bridge = manifest.bridgeSessionId;
+    return { enabled: typeof bridge === 'string' && bridge.length > 0 };
+}
+
+function readSessionManifest(filePath: string): SessionManifest | null {
+    try {
+        const result = SessionManifestSchema.safeParse(JSON.parse(fs.readFileSync(filePath, 'utf-8')));
+        return result.success ? result.data : null;
+    } catch {
+        return null;
+    }
+}
+
+/**
+ * Finds this session's file in `<config>/sessions/`, matched by `sessionId`. If several files
+ * match, the most recently updated one wins. Returns `null` when none match.
+ */
+export function findSessionManifest(sessionId: string | undefined): SessionManifest | null {
     if (!sessionId) {
         return null;
     }
@@ -836,33 +863,30 @@ export function getRemoteControlStatus(sessionId: string | undefined): { enabled
         return null;
     }
 
+    let newest: SessionManifest | null = null;
     for (const entry of entries) {
         if (!entry.endsWith('.json')) {
             continue;
         }
 
-        let content: string;
-        try {
-            content = fs.readFileSync(path.join(sessionsDir, entry), 'utf-8');
-        } catch {
+        const manifest = readSessionManifest(path.join(sessionsDir, entry));
+        if (manifest?.sessionId !== sessionId) {
             continue;
         }
 
-        let parsed: unknown;
-        try {
-            parsed = JSON.parse(content);
-        } catch {
-            continue;
+        if (newest === null || (manifest.updatedAt ?? 0) > (newest.updatedAt ?? 0)) {
+            newest = manifest;
         }
-
-        const result = RemoteSessionFileSchema.safeParse(parsed);
-        if (!result.success || result.data.sessionId !== sessionId) {
-            continue;
-        }
-
-        const bridge = result.data.bridgeSessionId;
-        return { enabled: typeof bridge === 'string' && bridge.length > 0 };
     }
 
-    return null;
+    return newest;
+}
+
+/**
+ * The name other sessions use to message one another, or `null` when the session has no
+ * file or no name.
+ */
+export function getAgentName(sessionId: string | undefined): string | null {
+    const name = findSessionManifest(sessionId)?.name;
+    return name === undefined || name.length === 0 ? null : name;
 }
