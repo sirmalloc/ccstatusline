@@ -120,8 +120,8 @@ describe('BlockResetTimerWidget', () => {
         expect(render(widget, { id: 'reset', type: 'reset-timer', metadata: { display: 'progress' } }, { usageData: {} })).toBe('Reset [Loading]');
     });
 
-    it('declares the no-data and under-limit hideable states', () => {
-        expect(new BlockResetTimerWidget().getHideableStates().map(state => state.key)).toEqual(['no-data', 'under-limit']);
+    it('declares the no-data, under-limit and estimated hideable states', () => {
+        expect(new BlockResetTimerWidget().getHideableStates().map(state => state.key)).toEqual(['no-data', 'under-limit', 'estimated']);
     });
 
     // One state covers both placeholders, since either means the same thing to
@@ -146,6 +146,66 @@ describe('BlockResetTimerWidget', () => {
 
         expect(render(widget, { id: 'reset', type: 'reset-timer', metadata: { hide: '' } }, { usageData: {} })).toBe('Reset: [Loading]');
         expect(render(widget, { id: 'reset', type: 'reset-timer' }, { usageData: { error: 'timeout' } })).toBe('[Timeout]');
+    });
+
+    describe('estimated hide state', () => {
+        const item: WidgetItem = { id: 'reset', type: 'reset-timer', metadata: { hide: 'estimated' } };
+        const blockMetrics = {
+            startTime: new Date('2026-03-12T05:00:00.000Z'),
+            lastActivity: new Date('2026-03-12T06:10:00.000Z')
+        };
+        const displayModes: Record<string, string>[] = [
+            { display: 'time' },
+            { absolute: 'true' },
+            { display: 'progress-short' },
+            { display: 'slider' }
+        ];
+
+        beforeEach(() => {
+            vi.useFakeTimers({ now: new Date('2026-03-12T06:15:00.000Z') });
+        });
+
+        afterEach(() => {
+            vi.useRealTimers();
+        });
+
+        it.each(displayModes)('hides a transcript estimate in %j mode', (metadata) => {
+            const widget = new BlockResetTimerWidget();
+
+            for (const usageData of [{}, { error: 'no-credentials' as const }, { sessionResetAt: 'invalid' }]) {
+                expect(render(widget, { ...item, metadata: { ...metadata, hide: 'estimated' } }, {
+                    usageData,
+                    blockMetrics
+                })).toBeNull();
+            }
+        });
+
+        it('keeps a reported reset even without credentials and below the limit', () => {
+            expect(render(new BlockResetTimerWidget(), item, {
+                usageData: { sessionResetAt: '2026-03-12T10:00:00.000Z', sessionUsage: 0, error: 'no-credentials' },
+                blockMetrics
+            })).toBe('Reset: 3hr 45m');
+        });
+
+        it.each([undefined, '', 'no-data'])('keeps transcript estimates with hide set to %s', (hide) => {
+            expect(render(new BlockResetTimerWidget(), { ...item, metadata: hide === undefined ? undefined : { hide } }, {
+                usageData: { error: 'no-credentials' },
+                blockMetrics
+            })).toBe('Reset: 3hr 45m');
+        });
+
+        it('leaves placeholders to the no-data state when no estimate exists', () => {
+            const widget = new BlockResetTimerWidget();
+            const context = { blockMetrics: { ...blockMetrics, startTime: new Date('invalid') } };
+
+            expect(render(widget, item, context)).toBe('Reset: [Loading]');
+            expect(render(widget, item, { ...context, usageData: { error: 'no-credentials' } })).toBe('[No credentials]');
+            expect(render(widget, { ...item, metadata: { hide: 'estimated,no-data' } }, context)).toBeNull();
+        });
+
+        it('keeps the preview sample', () => {
+            expect(render(new BlockResetTimerWidget(), item, { isPreview: true })).toBe('Reset: 4hr 30m');
+        });
     });
 
     describe('under-limit hide state', () => {
