@@ -347,6 +347,34 @@ describe('getCachedBlockMetrics negative caching', () => {
         expect(standsForMs).toBeLessThanOrEqual(5 * 60 * 1000);
     });
 
+    it('does not scan while another process holds the scan lock', async () => {
+        const { getCachedBlockMetrics } = await import('../jsonl');
+        const cachePath = getBlockCachePath();
+        const lockPath = `${cachePath}.lock`;
+        fs.mkdirSync(path.dirname(lockPath), { recursive: true });
+        fs.writeFileSync(lockPath, '');
+
+        expect(getCachedBlockMetrics()).toBeNull();
+
+        expect(fs.existsSync(cachePath)).toBe(false);
+        expect(fs.existsSync(lockPath)).toBe(true);
+    });
+
+    it('takes over a stale scan lock', async () => {
+        const { getCachedBlockMetrics } = await import('../jsonl');
+        const cachePath = getBlockCachePath();
+        const lockPath = `${cachePath}.lock`;
+        fs.mkdirSync(path.dirname(lockPath), { recursive: true });
+        fs.writeFileSync(lockPath, '');
+        const old = new Date(Date.now() - 6 * 60 * 1000);
+        fs.utimesSync(lockPath, old, old);
+
+        expect(getCachedBlockMetrics()).toBeNull();
+
+        expect(fs.existsSync(cachePath)).toBe(true);
+        expect(fs.existsSync(lockPath)).toBe(false);
+    });
+
     it('does not scan again while the record stands', async () => {
         const { getCachedBlockMetrics } = await import('../jsonl');
 

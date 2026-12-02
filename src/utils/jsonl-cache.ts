@@ -31,6 +31,7 @@ interface BlockCache {
  * interval late.
  */
 const EMPTY_RESULT_TTL_MS = 60 * 1000;
+const BLOCK_SCAN_LOCK_STALE_MS = 5 * 60 * 1000;
 
 function normalizeConfigDir(configDir: string): string {
     return path.resolve(configDir);
@@ -174,6 +175,25 @@ export function writeBlockCache(startTime: Date, configDir = getClaudeConfigDir(
     }
 }
 
+function acquireBlockScanLock(lockPath: string): boolean {
+    try { mkdirSync(path.dirname(lockPath), { recursive: true }); } catch {
+        return false;
+    }
+    for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+            fs.closeSync(fs.openSync(lockPath, 'wx'));
+            return true;
+        } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== 'EEXIST') { return false; }
+            try {
+                if (Date.now() - fs.statSync(lockPath).mtimeMs < BLOCK_SCAN_LOCK_STALE_MS) { return false; }
+                fs.unlinkSync(lockPath);
+            } catch { return false; }
+        }
+    }
+    return false;
+}
+
 /**
  * Gets block metrics with caching support
  * Returns cached result if still valid, otherwise recalculates
@@ -206,14 +226,29 @@ export function getCachedBlockMetrics(sessionDurationHours = 5): BlockMetrics | 
         return null;
     }
 
-    // Cache miss or expired - run full calculation
-    const metrics = getBlockMetrics();
+    const lockPath = `${getBlockCachePath(activeConfigDir)}.lock`;
+    if (!acquireBlockScanLock(lockPath)) { return null; }
 
-    if (metrics) {
-        writeBlockCache(metrics.startTime, activeConfigDir);
-    } else {
-        writeEmptyBlockCache(new Date(now.getTime() + EMPTY_RESULT_TTL_MS), activeConfigDir);
+    try {
+        // Another process may have filled the cache before this process acquired the lock.
+        const refreshedStartTime = readBlockCache(activeConfigDir);
+        if (refreshedStartTime && refreshedStartTime.getTime() <= now.getTime() && now.getTime() <= refreshedStartTime.getTime() + sessionDurationMs) {
+            return { startTime: refreshedStartTime, lastActivity: now };
+        }
+        const refreshedEmptyUntil = readEmptyBlockCache(activeConfigDir);
+        if (refreshedEmptyUntil && now.getTime() < refreshedEmptyUntil.getTime() && refreshedEmptyUntil.getTime() <= now.getTime() + EMPTY_RESULT_TTL_MS) { return null; }
+
+        // Cache miss or expired - run full calculation
+        const metrics = getBlockMetrics();
+
+        if (metrics) {
+            writeBlockCache(metrics.startTime, activeConfigDir);
+        } else {
+            writeEmptyBlockCache(new Date(now.getTime() + EMPTY_RESULT_TTL_MS), activeConfigDir);
+        }
+
+        return metrics;
+    } finally {
+        try { fs.unlinkSync(lockPath); } catch { /* Locking is best-effort */ }
     }
-
-    return metrics;
 }
