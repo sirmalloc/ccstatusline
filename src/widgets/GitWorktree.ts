@@ -11,6 +11,7 @@ import {
     isInsideGitWorkTree,
     runGit
 } from '../utils/git';
+import { getGraphemes } from '../utils/graphemes';
 
 import { makeModifierText } from './shared/editor-display';
 import {
@@ -88,9 +89,9 @@ export class GitWorktreeWidget implements Widget {
         }
         const parts = worktree.split('/');
         if (parts.length === 1) {
-            return Array.from(worktree)[0] ?? '';
+            return getGraphemes(worktree)[0] ?? '';
         }
-        return parts.map((part, index) => (index === parts.length - 1 ? part : Array.from(part)[0] ?? '')).join('/');
+        return parts.map((part, index) => (index === parts.length - 1 ? part : getGraphemes(part)[0] ?? '')).join('/');
     }
 
     private getGitWorktree(context: RenderContext): string | null {

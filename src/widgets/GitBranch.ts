@@ -20,6 +20,7 @@ import {
     buildBranchWebUrl,
     getRemoteInfo
 } from '../utils/git-remote';
+import { getGraphemes } from '../utils/graphemes';
 import {
     encodeGitRefForUrlPath,
     renderOsc8Link
@@ -180,9 +181,9 @@ export class GitBranchWidget implements Widget {
         }
         const parts = branch.split('/');
         if (parts.length === 1) {
-            return Array.from(branch)[0] ?? '';
+            return getGraphemes(branch)[0] ?? '';
         }
-        return parts.map((part, index) => (index === parts.length - 1 ? part : Array.from(part)[0] ?? '')).join('/');
+        return parts.map((part, index) => (index === parts.length - 1 ? part : getGraphemes(part)[0] ?? '')).join('/');
     }
 
     // jj finds its workspace from the nearest .jj above, past a git repo's own

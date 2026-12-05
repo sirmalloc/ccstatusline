@@ -6,6 +6,7 @@ import { CurrentWorkingDirEditor } from './CurrentWorkingDirEditor';
 import { CustomCommandEditor } from './CustomCommandEditor';
 import { CustomSymbolEditor } from './CustomSymbolEditor';
 import { CustomTextEditor } from './CustomTextEditor';
+import { EffortColorsEditor } from './EffortColorsEditor';
 import { LinkEditor } from './LinkEditor';
 import { MaxWidthEditor } from './MaxWidthEditor';
 import { SkillsEditor } from './SkillsEditor';
@@ -24,6 +25,7 @@ export function renderWidgetEditor(editor: WidgetEditorDescriptor): React.ReactE
         case 'custom-command': return <CustomCommandEditor {...props} />;
         case 'custom-symbol': return <CustomSymbolEditor {...props} />;
         case 'custom-text': return <CustomTextEditor {...props} />;
+        case 'effort-colors': return <EffortColorsEditor {...props} />;
         case 'link': return <LinkEditor {...props} />;
         case 'max-width': return <MaxWidthEditor {...props} />;
         case 'skills': return <SkillsEditor {...props} />;

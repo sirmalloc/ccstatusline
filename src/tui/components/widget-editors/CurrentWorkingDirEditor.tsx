@@ -17,10 +17,12 @@ export const CurrentWorkingDirEditor: React.FC<WidgetEditorProps> = ({ widget, o
             if (key.return) {
                 const segments = Number.parseInt(segmentsInput, 10);
                 if (!Number.isNaN(segments) && segments > 0) {
+                    // A segment count disables fishStyle (mutually exclusive)
+                    const { fishStyle, ...restMetadata } = widget.metadata ?? {};
                     onComplete({
                         ...widget,
                         metadata: {
-                            ...widget.metadata,
+                            ...restMetadata,
                             segments: segments.toString()
                         }
                     });
