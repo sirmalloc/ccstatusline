@@ -11,6 +11,7 @@ import {
     isInsideGitWorkTree,
     runGit
 } from '../utils/git';
+import { getGraphemes } from '../utils/graphemes';
 
 import { makeModifierText } from './shared/editor-display';
 import {
@@ -22,7 +23,6 @@ import {
     getSymbolKeybind,
     renderSymbolOverrideEditor
 } from './shared/symbol-override';
-import { getGraphemes } from './shared/text-cursor';
 
 const DEFAULT_SYMBOL = '𖠰';
 

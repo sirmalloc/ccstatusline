@@ -9,6 +9,7 @@ import {
 
 import { forceInkColors } from '../../tui/__tests__/helpers/ink-colors';
 import { waitFor } from '../../tui/__tests__/helpers/wait-for-ink';
+import { renderWidgetEditor } from '../../tui/components/widget-editors';
 import type { RenderContext } from '../../types/RenderContext';
 import { DEFAULT_SETTINGS } from '../../types/Settings';
 import type { WidgetItem } from '../../types/Widget';
@@ -213,12 +214,12 @@ describe('LinkWidget', () => {
             const stderr = createMockStdout();
             const onComplete = vi.fn();
             const instance = render(
-                new LinkWidget().renderEditor({
+                renderWidgetEditor(new LinkWidget().renderEditor({
                     widget: { id: 'link', type: 'link', metadata },
                     onComplete,
                     onCancel: vi.fn(),
                     action
-                }),
+                })),
                 {
                     stdin,
                     stdout,

@@ -17,6 +17,7 @@ import {
 
 import { forceInkColors } from '../../tui/__tests__/helpers/ink-colors';
 import { waitFor } from '../../tui/__tests__/helpers/wait-for-ink';
+import { renderWidgetEditor } from '../../tui/components/widget-editors';
 import type { RenderContext } from '../../types/RenderContext';
 import type { Settings } from '../../types/Settings';
 import { StatusJSONSchema } from '../../types/StatusJSON';
@@ -346,12 +347,12 @@ describe('CustomCommandWidget', () => {
             const stderr = createMockStdout();
             const onComplete = vi.fn();
             const instance = render(
-                widget.renderEditor({
+                renderWidgetEditor(widget.renderEditor({
                     widget: { id: 'test', type: 'custom-command' },
                     onComplete,
                     onCancel: vi.fn(),
                     action: 'edit-command'
-                }),
+                })),
                 {
                     stdin,
                     stdout,

@@ -4,9 +4,9 @@ import {
     useState
 } from 'react';
 
-import { shouldInsertInput } from '../../utils/input-guards';
-
-import { useCursorBlink } from './cursor-blink';
+import { getGraphemes } from '../../../utils/graphemes';
+import { shouldInsertInput } from '../../../utils/input-guards';
+import { useCursorBlink } from '../cursor-blink';
 
 // cursor is a string index that always sits on a grapheme boundary, so
 // multi-codepoint emoji move and delete as a single character
@@ -15,15 +15,7 @@ export interface TextCursorState {
     cursor: number;
 }
 
-const segmenter = 'Segmenter' in Intl ? new Intl.Segmenter(undefined, { granularity: 'grapheme' }) : null;
-
-export function getGraphemes(str: string): string[] {
-    if (segmenter) {
-        return Array.from(segmenter.segment(str), seg => seg.segment);
-    }
-    // Fallback to simple character array (won't handle complex emojis perfectly)
-    return Array.from(str);
-}
+export { getGraphemes };
 
 function getBoundaries(text: string): number[] {
     const boundaries = [0];

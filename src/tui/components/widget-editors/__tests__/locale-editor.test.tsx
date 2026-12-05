@@ -10,16 +10,14 @@ import {
     vi
 } from 'vitest';
 
-import { waitFor } from '../../../tui/__tests__/helpers/wait-for-ink';
-import type { WidgetItem } from '../../../types/Widget';
+import type { WidgetItem } from '../../../../types/Widget';
 import {
     DEFAULT_RESET_LOCALE,
     canonicalizeLocale
-} from '../../../utils/locales';
-import {
-    LOCALE_EDITOR_ACTION,
-    UsageLocaleEditor
-} from '../locale-editor';
+} from '../../../../utils/locales';
+import { LOCALE_EDITOR_ACTION } from '../../../../widgets/shared/locale-editor';
+import { waitFor } from '../../../__tests__/helpers/wait-for-ink';
+import { UsageLocaleEditor } from '../UsageLocaleEditor';
 
 class MockTtyStream extends PassThrough {
     isTTY = true;

@@ -20,6 +20,7 @@ import {
     buildBranchWebUrl,
     getRemoteInfo
 } from '../utils/git-remote';
+import { getGraphemes } from '../utils/graphemes';
 import {
     encodeGitRefForUrlPath,
     renderOsc8Link
@@ -44,7 +45,6 @@ import {
     getSymbolKeybind,
     renderSymbolOverrideEditor
 } from './shared/symbol-override';
-import { getGraphemes } from './shared/text-cursor';
 
 const DEFAULT_SYMBOL = '⎇';
 const LINK_KEY = 'linkToRepo';

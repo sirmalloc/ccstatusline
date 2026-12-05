@@ -13,6 +13,8 @@ const LEVEL_COLORS_KEY = 'levelColors';
 const BRACKET_COLOR_KEY = 'bracketColor';
 const LEVEL_COLOR_KEY_PREFIX = 'levelColor.';
 
+export const EDIT_LEVEL_COLORS_ACTION = 'edit-level-colors';
+
 export const THINKING_EFFORT_DEFAULT_COLOR = 'magenta';
 export const THINKING_EFFORT_LABEL = 'Thinking: ';
 

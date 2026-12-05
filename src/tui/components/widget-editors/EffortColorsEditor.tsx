@@ -9,26 +9,25 @@ import React, { useState } from 'react';
 import {
     getColorLevelString,
     type ColorLevelString
-} from '../../types/ColorLevel';
+} from '../../../types/ColorLevel';
 import type {
     WidgetEditorProps,
     WidgetItem
-} from '../../types/Widget';
+} from '../../../types/Widget';
 import {
     applyColors,
     getAvailableColorsForUI,
     getColorAnsiCode,
     getColorDisplayName
-} from '../../utils/colors';
+} from '../../../utils/colors';
 import {
     getPlainInput,
     shouldInsertInput
-} from '../../utils/input-guards';
+} from '../../../utils/input-guards';
 import {
     KNOWN_THINKING_EFFORTS,
     type TranscriptThinkingEffort
-} from '../../utils/jsonl-metadata';
-
+} from '../../../utils/jsonl-metadata';
 import {
     THINKING_EFFORT_DEFAULT_COLOR,
     formatThinkingEffort,
@@ -40,9 +39,7 @@ import {
     setBracketColorMode,
     setLevelColor,
     setLevelColorsEnabled
-} from './effort-style';
-
-export const EDIT_LEVEL_COLORS_ACTION = 'edit-level-colors';
+} from '../../../widgets/shared/effort-style';
 
 type Row = TranscriptThinkingEffort | 'brackets';
 const ROWS: Row[] = [...KNOWN_THINKING_EFFORTS, 'brackets'];
