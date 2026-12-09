@@ -443,6 +443,7 @@ Execute shell commands and display their output dynamically:
   - `curl -s wttr.in?format="%t"` - Show current temperature
   - `npx -y ccusage@latest statusline` - Display Claude usage metrics (set timeout: 5000ms)
   - `cc-session-num` - Show current session rank (`#1`, `#2`, …) from [ccsessions](https://github.com/treebird7/ccsessions)
+  - `~/.claude/claude-carbon/statusline.sh --segment` - Show the session's cost and estimated CO2 from [claude-carbon](https://github.com/gwittebolle/claude-carbon)
 
 With caching enabled, both output and failure markers are reused until the TTL expires. Entries are separated by command, working directory, session ID, terminal width, and timeout. Other stdin changes, such as token counts, do not invalidate an entry, so choose a TTL that suits how often the output needs to change. Without a session ID, reuse is limited to the current process. TUI previews show a command placeholder without executing it.
 
@@ -510,6 +511,19 @@ When every tracked service is operational the command prints nothing, so the wid
 The widget renders nothing when the current session isn't found, so manual separators collapse around it cleanly.
 
 > 📄 **How it works:** `cc-session-num` reads `CLAUDE_CODE_SESSION_ID` from the environment (set by Claude Code), then ranks `~/.claude/projects/*/*.jsonl` files by modification time — the same sort order `ccsessions` uses — and prints the matching position.
+
+## Integration Example: claude-carbon
+
+[claude-carbon](https://github.com/gwittebolle/claude-carbon) is a Claude Code plugin that estimates the CO2 of a session from its token counts, on your machine. Its status line has a segment mode that prints only the session's API-equivalent cost and CO2, to embed in another status line:
+
+1. Install the claude-carbon plugin and start a new Claude Code session
+2. Add a Custom Command widget
+3. Set command: `~/.claude/claude-carbon/statusline.sh --segment`
+4. Leave timeout at default (the script reads a local SQLite database and makes no network call)
+
+The widget shows, for example, `$0.68 · 35gCO₂`. If the plugin is uninstalled later the script prints nothing, so manual separators collapse around it.
+
+> 📄 **How it works:** The command receives Claude Code's JSON data via stdin and looks the session up in the local history that claude-carbon's hooks update after each answer, so the figure trails by one answer at most. Installed with Homebrew or the installer script instead of the plugin? The [claude-carbon README](https://github.com/gwittebolle/claude-carbon#using-with-ccstatusline) gives the path for each.
 
 ## Smart Truncation
 
