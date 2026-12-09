@@ -518,7 +518,7 @@ The widget renders nothing when the current session isn't found, so manual separ
 
 1. Install the claude-carbon plugin and start a new Claude Code session
 2. Add a Custom Command widget
-3. Set command: `~/.claude/claude-carbon/statusline.sh --segment`
+3. Set command: `~/.claude/claude-carbon/statusline.sh --segment` (macOS and Linux)
 4. Leave timeout at default (the script reads a local SQLite database and makes no network call)
 
 The widget shows, for example, `$0.68 · 35gCO₂`. If the plugin is uninstalled later the script prints nothing, so manual separators collapse around it.
