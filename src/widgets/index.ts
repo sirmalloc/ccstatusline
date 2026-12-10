@@ -1,6 +1,7 @@
 export { ModelWidget } from './Model';
 export { OutputStyleWidget } from './OutputStyle';
 export { GitBranchWidget } from './GitBranch';
+export { ProjectGitBranchWidget } from './ProjectGitBranch';
 export { GitChangesWidget } from './GitChanges';
 export { GitInsertionsWidget } from './GitInsertions';
 export { GitDeletionsWidget } from './GitDeletions';
@@ -47,6 +48,7 @@ export { CustomSymbolWidget } from './CustomSymbol';
 export { CustomCommandWidget } from './CustomCommand';
 export { BlockTimerWidget } from './BlockTimer';
 export { CurrentWorkingDirWidget } from './CurrentWorkingDir';
+export { ProjectDirWidget } from './ProjectDir';
 export { ClaudeSessionIdWidget } from './ClaudeSessionId';
 export { ClaudeStatusWidget } from './ClaudeStatus';
 export { JjBookmarksWidget } from './JjBookmarks';
