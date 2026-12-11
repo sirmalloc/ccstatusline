@@ -286,8 +286,8 @@ describe('git-remote utils', () => {
 
         it('falls back to the tracking remote when upstream is not a remote name', () => {
             mockExecFileSync.mockImplementationOnce(() => { throw new Error('No such remote'); });
-            mockExecFileSync.mockReturnValueOnce('refs/remotes/hangie/feature/new-git-and-worktree-widgets\n');
-            mockExecFileSync.mockReturnValueOnce('origin\nhangie\n');
+            mockExecFileSync.mockReturnValueOnce('refs/heads/feature/new-git-and-worktree-widgets\n');
+            mockExecFileSync.mockReturnValueOnce('hangie\n');
             mockExecFileSync.mockReturnValueOnce('https://github.com/hangie/ccstatusline.git\n');
 
             expect(getUpstreamRemoteInfo({})).toEqual({
@@ -299,10 +299,10 @@ describe('git-remote utils', () => {
             });
         });
 
-        it('matches the longest remote prefix when remote names contain slashes', () => {
+        it('uses the whole remote name when it contains slashes', () => {
             mockExecFileSync.mockImplementationOnce(() => { throw new Error('No such remote'); });
-            mockExecFileSync.mockReturnValueOnce('refs/remotes/team/upstream/feature/worktree\n');
-            mockExecFileSync.mockReturnValueOnce('origin\nteam\nteam/upstream\n');
+            mockExecFileSync.mockReturnValueOnce('refs/heads/feature/worktree\n');
+            mockExecFileSync.mockReturnValueOnce('team/upstream\n');
             mockExecFileSync.mockReturnValueOnce('https://github.com/team/upstream-repo.git\n');
 
             expect(getUpstreamRemoteInfo({})).toEqual({
@@ -314,22 +314,23 @@ describe('git-remote utils', () => {
             });
         });
 
-        // The full ref: --abbrev-ref says `remotes/origin/feature` when a
-        // branch or tag is named `origin/feature`, and that matches no remote
-        it('reads the tracking branch as a full ref', () => {
+        it('queries the current branch by its full ref name', () => {
             mockExecFileSync.mockImplementationOnce(() => { throw new Error('No such remote'); });
-            mockExecFileSync.mockReturnValueOnce('refs/remotes/origin/feature\n');
+            mockExecFileSync.mockReturnValueOnce('refs/heads/origin/feature\n');
             mockExecFileSync.mockReturnValueOnce('origin\n');
             mockExecFileSync.mockReturnValueOnce('https://github.com/me/proj.git\n');
 
             expect(getUpstreamRemoteInfo({})?.name).toBe('origin');
-            expect(mockExecFileSync.mock.calls[1]?.[1]).toEqual([...GIT_HARDENING_ARGS, 'rev-parse', '--symbolic-full-name', '@{upstream}']);
+            expect(mockExecFileSync.mock.calls[1]?.[1]).toEqual([...GIT_HARDENING_ARGS, 'symbolic-ref', '--quiet', 'HEAD']);
+            expect(mockExecFileSync.mock.calls[2]?.[1]).toEqual([
+                ...GIT_HARDENING_ARGS, 'for-each-ref', '--format=%(upstream:remotename)', '--', 'refs/heads/origin/feature'
+            ]);
         });
 
         it('returns null when the tracking remote cannot be resolved', () => {
             mockExecFileSync.mockImplementationOnce(() => { throw new Error('No such remote'); });
-            mockExecFileSync.mockReturnValueOnce('refs/remotes/hangie/feature/new-git-and-worktree-widgets\n');
-            mockExecFileSync.mockReturnValueOnce('origin\n');
+            mockExecFileSync.mockReturnValueOnce('refs/heads/feature/new-git-and-worktree-widgets\n');
+            mockExecFileSync.mockReturnValueOnce('');
 
             expect(getUpstreamRemoteInfo({})).toBeNull();
         });

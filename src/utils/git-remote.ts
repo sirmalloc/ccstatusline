@@ -114,22 +114,14 @@ export function getRemoteInfo(remoteName: string, context: RenderContext): Remot
     };
 }
 
-const REMOTE_REF_PREFIX = 'refs/remotes/';
-
 function getTrackingRemoteName(context: RenderContext): string | null {
-    // The full ref, since --abbrev-ref turns it into "remotes/<remote>/<name>"
-    // when a branch or tag is named "<remote>/<name>"
-    const fullRef = runGit('rev-parse --symbolic-full-name @{upstream}', context);
-    if (!fullRef?.startsWith(REMOTE_REF_PREFIX)) {
+    const branchRef = runGit('symbolic-ref --quiet HEAD', context);
+    if (!branchRef?.startsWith('refs/heads/')) {
         return null;
     }
-    const upstreamRef = fullRef.slice(REMOTE_REF_PREFIX.length);
 
-    const remotes = listRemotes(context)
-        .slice()
-        .sort((left, right) => right.length - left.length);
-
-    return remotes.find(remote => upstreamRef === remote || upstreamRef.startsWith(`${remote}/`)) ?? null;
+    const remote = runGitArgs(['for-each-ref', '--format=%(upstream:remotename)', '--', branchRef], context);
+    return remote === '.' ? null : remote;
 }
 
 /**
