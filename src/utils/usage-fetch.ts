@@ -614,8 +614,9 @@ function getOsUsername(): string | null {
 
 // The login keychain can hold several items under one service, differing only by
 // account; a service-only lookup returns whichever matches first, which may be an
-// entry lacking `claudeAiOauth`. Claude Code reads/writes with an explicit account
-// (the OS username), so mirror that.
+// entry lacking `claudeAiOauth` or a stale login saved under another account.
+// Claude Code reads/writes with an explicit account (the OS username), so read
+// that item first and fall back to a service-only match only when it has none.
 function readUsageCredentialsFromMacKeychainUserAccount(service: string): MacKeychainCredentialResult {
     const osUsername = getOsUsername();
     return osUsername ? readUsageCredentialsFromMacKeychainService(service, osUsername) : { kind: 'miss' };
@@ -701,21 +702,21 @@ export function getUsageCredentials(): UsageCredentials | null {
         return result.kind === 'found' ? result.credentials : readUsageCredentialsFromCredentialsFile();
     }
 
-    const defaultResult = readUsageCredentialsFromMacKeychainService(MACOS_USAGE_CREDENTIALS_SERVICE);
-    if (defaultResult.kind === 'found') {
-        return defaultResult.credentials;
-    }
-
-    if (defaultResult.kind === 'timeout') {
-        return readUsageCredentialsFromCredentialsFile();
-    }
-
     const accountResult = readUsageCredentialsFromMacKeychainUserAccount(MACOS_USAGE_CREDENTIALS_SERVICE);
     if (accountResult.kind === 'found') {
         return accountResult.credentials;
     }
 
     if (accountResult.kind === 'timeout') {
+        return readUsageCredentialsFromCredentialsFile();
+    }
+
+    const defaultResult = readUsageCredentialsFromMacKeychainService(MACOS_USAGE_CREDENTIALS_SERVICE);
+    if (defaultResult.kind === 'found') {
+        return defaultResult.credentials;
+    }
+
+    if (defaultResult.kind === 'timeout') {
         return readUsageCredentialsFromCredentialsFile();
     }
 
