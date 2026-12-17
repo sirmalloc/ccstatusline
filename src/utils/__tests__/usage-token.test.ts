@@ -167,12 +167,12 @@ describe('getUsageToken', () => {
         expect(getUsageToken()).toBe('exact-token');
         expect(getUsageToken()).toBe('exact-token');
         expect(getSecurityCallLog()).toEqual([
-            'find-generic-password -s Claude Code-credentials -w',
-            'find-generic-password -s Claude Code-credentials -w'
+            'find-generic-password -s Claude Code-credentials -a testuser -w',
+            'find-generic-password -s Claude Code-credentials -a testuser -w'
         ]);
     });
 
-    it('reads the OS-username account when the service-only lookup returns an item without an OAuth token', () => {
+    it('reads the OS-username account before a service-only match that has no OAuth token', () => {
         vi.spyOn(process, 'platform', 'get').mockReturnValue('darwin');
         mockCredentialsFile();
         mockedExecFileSync.mockImplementation((command: string, args?: string[]) => {
@@ -198,8 +198,70 @@ describe('getUsageToken', () => {
             refreshToken: 'account-refresh-token'
         });
         expect(getSecurityCallLog()).toEqual([
-            'find-generic-password -s Claude Code-credentials -w',
             'find-generic-password -s Claude Code-credentials -a testuser -w'
+        ]);
+    });
+
+    it('prefers the OS-username account over a stale login that the service-only lookup returns first', () => {
+        // The login keychain can hold another login under the same service with a
+        // different account, such as one saved while running as another user. A
+        // service-only lookup may return that item first, while Claude Code reads
+        // and writes the item for the OS username.
+        vi.spyOn(process, 'platform', 'get').mockReturnValue('darwin');
+        mockCredentialsFile();
+        mockedExecFileSync.mockImplementation((command: string, args?: string[]) => {
+            if (command !== 'security' || !args) {
+                throw new Error(`Unexpected security args: ${args?.join(' ')}`);
+            }
+
+            const isCredentialsService = args[0] === 'find-generic-password' && args[2] === 'Claude Code-credentials';
+            if (isCredentialsService && args.includes('-a') && args[args.indexOf('-a') + 1] === 'testuser') {
+                return makeTokenPayload('live-token', 'live-refresh-token');
+            }
+
+            if (isCredentialsService) {
+                return makeTokenPayload('stale-token', 'stale-refresh-token');
+            }
+
+            throw new Error(`Unexpected security args: ${args.join(' ')}`);
+        });
+
+        expect(getUsageCredentials()).toEqual({
+            accessToken: 'live-token',
+            refreshToken: 'live-refresh-token'
+        });
+        expect(getSecurityCallLog()).toEqual([
+            'find-generic-password -s Claude Code-credentials -a testuser -w'
+        ]);
+    });
+
+    it('falls back to the service-only lookup when the OS-username account has no item', () => {
+        vi.spyOn(process, 'platform', 'get').mockReturnValue('darwin');
+        mockCredentialsFile();
+        mockedExecFileSync.mockImplementation((command: string, args?: string[]) => {
+            if (command !== 'security' || !args) {
+                throw new Error(`Unexpected security args: ${args?.join(' ')}`);
+            }
+
+            const isCredentialsService = args[0] === 'find-generic-password' && args[2] === 'Claude Code-credentials';
+            if (isCredentialsService && args.includes('-a')) {
+                throw new Error('missing account credential');
+            }
+
+            if (isCredentialsService) {
+                return makeTokenPayload('service-token', 'service-refresh-token');
+            }
+
+            throw new Error(`Unexpected security args: ${args.join(' ')}`);
+        });
+
+        expect(getUsageCredentials()).toEqual({
+            accessToken: 'service-token',
+            refreshToken: 'service-refresh-token'
+        });
+        expect(getSecurityCallLog()).toEqual([
+            'find-generic-password -s Claude Code-credentials -a testuser -w',
+            'find-generic-password -s Claude Code-credentials -w'
         ]);
     });
 
@@ -264,12 +326,12 @@ describe('getUsageToken', () => {
         expect(getUsageToken()).toBe('hashed-token');
         expect(getUsageToken()).toBe('hashed-token');
         expect(getSecurityCallLog()).toEqual([
-            'find-generic-password -s Claude Code-credentials -w',
             'find-generic-password -s Claude Code-credentials -a testuser -w',
+            'find-generic-password -s Claude Code-credentials -w',
             'dump-keychain',
             'find-generic-password -s Claude Code-credentials-new -w',
-            'find-generic-password -s Claude Code-credentials -w',
             'find-generic-password -s Claude Code-credentials -a testuser -w',
+            'find-generic-password -s Claude Code-credentials -w',
             'dump-keychain',
             'find-generic-password -s Claude Code-credentials-new -w'
         ]);
@@ -303,12 +365,12 @@ describe('getUsageToken', () => {
         expect(getUsageToken()).toBe('file-token');
         expect(getUsageToken()).toBe('file-token');
         expect(getSecurityCallLog()).toEqual([
-            'find-generic-password -s Claude Code-credentials -w',
             'find-generic-password -s Claude Code-credentials -a testuser -w',
+            'find-generic-password -s Claude Code-credentials -w',
             'dump-keychain',
             'find-generic-password -s Claude Code-credentials-hashed -w',
-            'find-generic-password -s Claude Code-credentials -w',
             'find-generic-password -s Claude Code-credentials -a testuser -w',
+            'find-generic-password -s Claude Code-credentials -w',
             'dump-keychain',
             'find-generic-password -s Claude Code-credentials-hashed -w'
         ]);
@@ -329,8 +391,8 @@ describe('getUsageToken', () => {
 
         expect(getUsageToken()).toBeNull();
         expect(getSecurityCallLog()).toEqual([
-            'find-generic-password -s Claude Code-credentials -w',
             'find-generic-password -s Claude Code-credentials -a testuser -w',
+            'find-generic-password -s Claude Code-credentials -w',
             'dump-keychain',
             'find-generic-password -s Claude Code-credentials-hashed -w'
         ]);
@@ -346,7 +408,7 @@ describe('getUsageToken', () => {
         mockCredentialsFile(makeTokenPayload('file-token', 'file-refresh-token'));
         mockedExecFileSync.mockImplementation((command: string, args?: string[]) => {
             if (command === 'security' && args?.[0] === 'find-generic-password' && args[2] === 'Claude Code-credentials') {
-                if (timeoutPosition === 'username' && !args.includes('-a')) {
+                if (timeoutPosition === 'service-only' && args.includes('-a')) {
                     return JSON.stringify({ mcpOAuth: {} });
                 }
                 throw makeExecFileTimeoutError();
@@ -359,11 +421,11 @@ describe('getUsageToken', () => {
             accessToken: 'file-token',
             refreshToken: 'file-refresh-token'
         });
-        expect(getSecurityCallLog()).toEqual(timeoutPosition === 'service-only'
-            ? ['find-generic-password -s Claude Code-credentials -w']
+        expect(getSecurityCallLog()).toEqual(timeoutPosition === 'username'
+            ? ['find-generic-password -s Claude Code-credentials -a testuser -w']
             : [
-                'find-generic-password -s Claude Code-credentials -w',
-                'find-generic-password -s Claude Code-credentials -a testuser -w'
+                'find-generic-password -s Claude Code-credentials -a testuser -w',
+                'find-generic-password -s Claude Code-credentials -w'
             ]);
     });
 
@@ -397,8 +459,8 @@ describe('getUsageToken', () => {
 
         expect(getUsageToken()).toBe('file-token');
         expect(getSecurityCallLog()).toEqual([
-            'find-generic-password -s Claude Code-credentials -w',
             'find-generic-password -s Claude Code-credentials -a testuser -w',
+            'find-generic-password -s Claude Code-credentials -w',
             'dump-keychain',
             'find-generic-password -s Claude Code-credentials-new -w'
         ]);

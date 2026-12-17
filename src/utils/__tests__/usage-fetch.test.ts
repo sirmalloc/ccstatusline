@@ -310,6 +310,7 @@ process.stdout.write(JSON.stringify({
             '#!/bin/sh',
             'printf \'%s\\n\' "$*" >> "$HOME/security-calls.jsonl"',
             'case "$*" in',
+            '  "find-generic-password -s Claude Code-credentials -a "*" -w") exit 44 ;;',
             '  "find-generic-password -s Claude Code-credentials -w"|"find-generic-password -s Claude Code-credentials-"*" -w")',
             '    child=""',
             '    trap \'[ -z "$child" ] || kill "$child" 2>/dev/null; printf "terminated\\\\n" > "$HOME/security-timeout.txt"; exit 143\' TERM',
@@ -1413,7 +1414,9 @@ describe('fetchUsageData error handling', () => {
                 responseBody: successResponseBody
             });
 
+            // No item for the OS username, so the service-only read runs and times out
             expect(result.securityCalls).toEqual([
+                `find-generic-password -s Claude Code-credentials -a ${os.userInfo().username} -w`,
                 'find-generic-password -s Claude Code-credentials -w'
             ]);
             expect(fs.readFileSync(timeoutMarker, 'utf8')).toBe('terminated\n');
