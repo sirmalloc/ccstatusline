@@ -207,6 +207,16 @@ describe('CurrentWorkingDirWidget', () => {
             expect(result).toBe('~/.../my-project');
         });
 
+        it.each([
+            { cwd: 'C:/Users/alice', expected: '~' },
+            { cwd: 'C:/Users/alice/Projects/app', expected: '~/Projects/app' },
+            { cwd: 'C:/Users/alice2/Projects/app', expected: 'C:/Users/alice2/Projects/app' }
+        ])('matches the Windows home directory by segment in $cwd', ({ cwd, expected }) => {
+            mockHomedir.mockReturnValue('C:\\Users\\alice');
+            const item = createItem({ abbreviateHome: 'true' }, true);
+            expect(widget.render(item, createContext(cwd), defaultSettings)).toBe(expected);
+        });
+
         it('should preserve windows path separators when combining home abbreviation and segments', () => {
             mockHomedir.mockReturnValue('C:\\Users\\alice');
 
