@@ -21,13 +21,21 @@ import {
 } from './context-window';
 import {
     iterateJsonlLines,
-    parseJsonlLine
+    parseJsonlLine,
+    scanJsonlLinesFromOffsetSync
 } from './jsonl-lines';
 import {
     getThinkingEffortUpdate,
     type ResolvedThinkingEffort
 } from './jsonl-metadata';
 import { getSessionNameFromRecord } from './jsonl-session';
+import {
+    MIN_CACHEABLE_TRANSCRIPT_BYTES,
+    computeTranscriptFingerprints,
+    readTranscriptCache,
+    writeTranscriptCache,
+    type SerializedTokenMetricState
+} from './jsonl-transcript-cache';
 
 export interface SpeedMetricsCollection {
     sessionAverage: SpeedMetrics;
@@ -35,6 +43,7 @@ export interface SpeedMetricsCollection {
 }
 
 export interface TranscriptAnalysisOptions {
+    includeTokenMetrics?: boolean;
     includeSessionDuration?: boolean;
     includeSpeedMetrics?: boolean;
     includeSubagents?: boolean;
@@ -626,6 +635,56 @@ function createEmptyScanResult(options: TranscriptScanOptions, speedWindows: num
     };
 }
 
+function serializeTokenMetricState(state: TokenMetricState): SerializedTokenMetricState {
+    return {
+        metrics: { ...state.metrics },
+        hasStopReasonField: state.hasStopReasonField,
+        countedOutputByMessageId: Array.from(state.countedOutputByMessageId.entries()),
+        lastUsageEntry: state.lastUsageEntry,
+        sawCompactBoundary: state.sawCompactBoundary,
+        boundaryAfterLastUsage: state.boundaryAfterLastUsage,
+        lastCompactBoundaryPostTokens: state.lastCompactBoundaryPostTokens
+    };
+}
+
+function deserializeTokenMetricState(serialized: SerializedTokenMetricState): TokenMetricState {
+    return {
+        metrics: { ...serialized.metrics },
+        hasStopReasonField: serialized.hasStopReasonField,
+        countedOutputByMessageId: new Map(serialized.countedOutputByMessageId),
+        lastUsageEntry: serialized.lastUsageEntry,
+        sawCompactBoundary: serialized.sawCompactBoundary,
+        boundaryAfterLastUsage: serialized.boundaryAfterLastUsage,
+        lastCompactBoundaryPostTokens: serialized.lastCompactBoundaryPostTokens
+    };
+}
+
+function lineMayMatchFastFilter(line: string, options: TranscriptScanOptions): boolean {
+    if (options.includeSessionDuration || options.includeSpeedMetrics || options.includeThinkingEffort) {
+        return true;
+    }
+    if (options.includeTokenMetrics && (line.includes('"usage"') || line.includes('compact_boundary'))) {
+        return true;
+    }
+    if (options.includeCompactionStats && (line.includes('compact_boundary') || line.includes('compactMetadata'))) {
+        return true;
+    }
+    if (options.includeSessionName && (line.includes('custom-title') || line.includes('ai-title'))) {
+        return true;
+    }
+    return false;
+}
+
+function buildTranscriptOptionsKey(options: TranscriptScanOptions): string {
+    return [
+        options.includeTokenMetrics ? '1' : '0',
+        options.includeSessionDuration ? '1' : '0',
+        options.includeCompactionStats ? '1' : '0',
+        options.includeThinkingEffort ? '1' : '0',
+        options.includeSessionName ? '1' : '0'
+    ].join(':');
+}
+
 async function scanTranscript(transcriptPath: string, options: TranscriptScanOptions): Promise<TranscriptScanResult> {
     const speedWindows = normalizeSpeedWindows(options.speedWindowSeconds);
     const emptyResult = createEmptyScanResult(options, speedWindows);
@@ -633,9 +692,9 @@ async function scanTranscript(transcriptPath: string, options: TranscriptScanOpt
         return emptyResult;
     }
 
-    const tokenState = options.includeTokenMetrics ? createTokenMetricState() : null;
+    let tokenState = options.includeTokenMetrics ? createTokenMetricState() : null;
     const speedState = options.includeSpeedMetrics ? createSpeedMetricCollector() : null;
-    const compactionData = options.includeCompactionStats ? createCompactionStats() : null;
+    let compactionData = options.includeCompactionStats ? createCompactionStats() : null;
     const referencedAgentIds = options.includeSpeedMetrics && options.includeSubagents
         ? new Set<string>()
         : null;
@@ -645,39 +704,98 @@ async function scanTranscript(transcriptPath: string, options: TranscriptScanOpt
     let sessionName: string | null = null;
     let automaticTitle: string | null = null;
 
-    try {
-        for await (const line of iterateJsonlLines(transcriptPath)) {
-            const data = parseJsonlLine(line) as TranscriptLine | null;
-            const needsTimestamp = options.includeSessionDuration === true
-                || speedState !== null
-                || Boolean(data?.message?.usage);
-            const timestampMs = needsTimestamp ? parseTimestampMs(data?.timestamp) : null;
+    const processLine = (line: string): void => {
+        if (!lineMayMatchFastFilter(line, options)) {
+            return;
+        }
+        const data = parseJsonlLine(line) as TranscriptLine | null;
+        const needsTimestamp = options.includeSessionDuration === true
+            || speedState !== null
+            || Boolean(data?.message?.usage);
+        const timestampMs = needsTimestamp ? parseTimestampMs(data?.timestamp) : null;
 
-            if (tokenState) {
-                collectTokenMetricRecord(tokenState, data, timestampMs);
+        if (tokenState) {
+            collectTokenMetricRecord(tokenState, data, timestampMs);
+        }
+        if (options.includeSessionDuration && timestampMs !== null) {
+            firstTimestampMs ??= timestampMs;
+            lastTimestampMs = timestampMs;
+        }
+        if (speedState) {
+            collectSpeedMetricRecord(speedState, data, timestampMs, true);
+        }
+        if (referencedAgentIds) {
+            collectAgentIds(data, referencedAgentIds);
+        }
+        if (compactionData) {
+            accumulateCompactionStats(compactionData, data);
+        }
+        if (options.includeThinkingEffort) {
+            const update = getThinkingEffortUpdate(data);
+            if (update) {
+                thinkingEffort = update.effort;
             }
-            if (options.includeSessionDuration && timestampMs !== null) {
-                firstTimestampMs ??= timestampMs;
-                lastTimestampMs = timestampMs;
-            }
-            if (speedState) {
-                collectSpeedMetricRecord(speedState, data, timestampMs, true);
-            }
-            if (referencedAgentIds) {
-                collectAgentIds(data, referencedAgentIds);
-            }
-            if (compactionData) {
-                accumulateCompactionStats(compactionData, data);
-            }
-            if (options.includeThinkingEffort) {
-                const update = getThinkingEffortUpdate(data);
-                if (update) {
-                    thinkingEffort = update.effort;
+        }
+        if (options.includeSessionName) {
+            sessionName = getSessionNameFromRecord(data) ?? sessionName;
+            automaticTitle = getSessionNameFromRecord(data, 'ai-title') ?? automaticTitle;
+        }
+    };
+
+    try {
+        if (!speedState) {
+            // Fast synchronous + incremental byte-offset cached path
+            const optionsKey = buildTranscriptOptionsKey(options);
+            const fd = fs.openSync(transcriptPath, 'r');
+            try {
+                const stat = fs.fstatSync(fd);
+                let startOffset = 0;
+                const cached = readTranscriptCache(transcriptPath, optionsKey, fd, stat);
+                if (cached) {
+                    tokenState = cached.tokenState ? deserializeTokenMetricState(cached.tokenState) : null;
+                    firstTimestampMs = cached.firstTimestampMs;
+                    lastTimestampMs = cached.lastTimestampMs;
+                    compactionData = cached.compactionData ? { ...cached.compactionData } : null;
+                    thinkingEffort = cached.thinkingEffort;
+                    sessionName = cached.sessionName;
+                    automaticTitle = cached.automaticTitle;
+                    startOffset = cached.byteOffset;
                 }
+
+                if (stat.size > startOffset) {
+                    const { lastCompleteOffset, endOffset } = scanJsonlLinesFromOffsetSync(
+                        fd,
+                        startOffset,
+                        (line) => { processLine(line); }
+                    );
+
+                    // Persist cache when all scanned bytes ended on a complete newline boundary
+                    if (lastCompleteOffset >= MIN_CACHEABLE_TRANSCRIPT_BYTES
+                        && lastCompleteOffset === endOffset
+                        && lastCompleteOffset > startOffset) {
+                        const { headHash, tailHash } = computeTranscriptFingerprints(fd, lastCompleteOffset);
+                        writeTranscriptCache(transcriptPath, optionsKey, {
+                            ino: stat.ino,
+                            byteOffset: lastCompleteOffset,
+                            fileSize: stat.size,
+                            headHash,
+                            tailHash,
+                            tokenState: tokenState ? serializeTokenMetricState(tokenState) : null,
+                            firstTimestampMs,
+                            lastTimestampMs,
+                            compactionData,
+                            thinkingEffort,
+                            sessionName,
+                            automaticTitle
+                        });
+                    }
+                }
+            } finally {
+                fs.closeSync(fd);
             }
-            if (options.includeSessionName) {
-                sessionName = getSessionNameFromRecord(data) ?? sessionName;
-                automaticTitle = getSessionNameFromRecord(data, 'ai-title') ?? automaticTitle;
+        } else {
+            for await (const line of iterateJsonlLines(transcriptPath)) {
+                processLine(line);
             }
         }
 
@@ -774,7 +892,7 @@ export async function getTranscriptAnalysis(
 ): Promise<TranscriptAnalysis> {
     const result = await scanTranscript(transcriptPath, {
         ...options,
-        includeTokenMetrics: true
+        includeTokenMetrics: options.includeTokenMetrics ?? true
     });
 
     return {

@@ -1,5 +1,5 @@
 import * as fs from 'node:fs';
-import { globSync } from 'tinyglobby';
+import * as path from 'node:path';
 
 import type { BlockMetrics } from '../types';
 
@@ -10,6 +10,52 @@ import {
 } from './jsonl-lines';
 
 const statSync = fs.statSync;
+
+/**
+ * Recursively collects all `.jsonl` files under `<rootDir>/projects` without
+ * external globbing dependencies.
+ */
+function findProjectJsonlFiles(rootDir: string): string[] {
+    const projectsDir = path.join(rootDir, 'projects');
+    const results: string[] = [];
+    const stack: string[] = [projectsDir];
+
+    while (stack.length > 0) {
+        const currentDir = stack.pop();
+        if (!currentDir) {
+            continue;
+        }
+
+        let entries: fs.Dirent[];
+        try {
+            entries = fs.readdirSync(currentDir, { withFileTypes: true });
+        } catch {
+            continue;
+        }
+
+        for (const entry of entries) {
+            const fullPath = path.join(currentDir, entry.name);
+            if (entry.isDirectory()) {
+                stack.push(fullPath);
+            } else if (entry.isFile() && entry.name.endsWith('.jsonl')) {
+                results.push(fullPath);
+            } else if (entry.isSymbolicLink()) {
+                try {
+                    const stats = statSync(fullPath);
+                    if (stats.isDirectory()) {
+                        stack.push(fullPath);
+                    } else if (stats.isFile() && entry.name.endsWith('.jsonl')) {
+                        results.push(fullPath);
+                    }
+                } catch {
+                    // Ignore broken symlinks
+                }
+            }
+        }
+    }
+
+    return results;
+}
 
 /**
  * Gets block metrics for the current 5-hour block from JSONL files
@@ -36,15 +82,10 @@ function findMostRecentBlockStartTime(
     sessionDurationHours = 5
 ): BlockMetrics | null {
     const sessionDurationMs = sessionDurationHours * 60 * 60 * 1000;
-    const now = new Date();
+    const nowMs = Date.now();
 
     // Step 1: Find all JSONL files with their modification times
-    // Keep the pattern relative to cwd: inside a pattern, characters a directory
-    // name can contain, such as ( ) [ ] { } * ?, are glob syntax
-    const files = globSync(['projects/**/*.jsonl'], {
-        absolute: true,  // Ensure we get absolute paths
-        cwd: rootDir     // Set working directory to rootDir
-    });
+    const files = findProjectJsonlFiles(rootDir);
 
     if (files.length === 0)
         return null;
@@ -52,10 +93,10 @@ function findMostRecentBlockStartTime(
     // Step 2: Get file stats and sort by modification time (most recent first)
     const filesWithStats = files.map((file) => {
         const stats = statSync(file);
-        return { file, mtime: stats.mtime };
+        return { file, mtimeMs: stats.mtimeMs };
     });
 
-    filesWithStats.sort((a, b) => b.mtime.getTime() - a.mtime.getTime());
+    filesWithStats.sort((a, b) => b.mtimeMs - a.mtimeMs);
 
     // Step 3: Progressive lookback - start small and expand if needed
     // Start with 2x session duration (10 hours), expand to 48 hours if needed
@@ -65,24 +106,32 @@ function findMostRecentBlockStartTime(
         48   // Maximum lookback for marathon sessions
     ];
 
-    let timestamps: Date[] = [];
-    let mostRecentTimestamp: Date | null = null;
-    let continuousWorkStart: Date | null = null;
+    let timestamps: number[] = [];
+    let mostRecentTimestampMs: number | null = null;
+    let continuousWorkStartMs: number | null = null;
     let foundSessionGap = false;
 
+    // Cache parsed timestamps per file across progressive lookback iterations
+    const parsedFileTimestamps = new Map<string, number[]>();
+
     for (const lookbackHours of lookbackChunks) {
-        const cutoffTime = new Date(now.getTime() - lookbackHours * 60 * 60 * 1000);
+        const cutoffTimeMs = nowMs - lookbackHours * 60 * 60 * 1000;
         timestamps = [];
 
         // Collect timestamps for this lookback period
-        for (const { file, mtime } of filesWithStats) {
-            if (mtime.getTime() < cutoffTime.getTime()) {
+        for (const { file, mtimeMs } of filesWithStats) {
+            if (mtimeMs < cutoffTimeMs) {
                 break;
+            }
+            let fileTimestamps = parsedFileTimestamps.get(file);
+            if (!fileTimestamps) {
+                fileTimestamps = getAllTimestampsFromFile(file);
+                parsedFileTimestamps.set(file, fileTimestamps);
             }
             // One push per timestamp: spreading a long transcript's timestamps
             // into a single call exceeds the engine's argument limit and throws
-            for (const timestamp of getAllTimestampsFromFile(file)) {
-                timestamps.push(timestamp);
+            for (const timestampMs of fileTimestamps) {
+                timestamps.push(timestampMs);
             }
         }
 
@@ -91,14 +140,14 @@ function findMostRecentBlockStartTime(
         }
 
         // Sort timestamps (most recent first)
-        timestamps.sort((a, b) => b.getTime() - a.getTime());
+        timestamps.sort((a, b) => b - a);
 
         // Get most recent timestamp (only set once)
-        if (!mostRecentTimestamp && timestamps[0]) {
-            mostRecentTimestamp = timestamps[0];
+        if (mostRecentTimestampMs === null && timestamps[0] !== undefined) {
+            mostRecentTimestampMs = timestamps[0];
 
             // Check if the most recent activity is within the current session period
-            const timeSinceLastActivity = now.getTime() - mostRecentTimestamp.getTime();
+            const timeSinceLastActivity = nowMs - mostRecentTimestampMs;
             if (timeSinceLastActivity > sessionDurationMs) {
                 // No activity within the current session period
                 return null;
@@ -107,26 +156,26 @@ function findMostRecentBlockStartTime(
 
         // Look for a session gap in this chunk
         const isLastChunk = lookbackHours === lookbackChunks[lookbackChunks.length - 1];
-        continuousWorkStart = mostRecentTimestamp;
+        continuousWorkStartMs = mostRecentTimestampMs;
         for (let i = 1; i < timestamps.length; i++) {
             const currentTimestamp = timestamps[i];
             const previousTimestamp = timestamps[i - 1];
 
-            if (!currentTimestamp || !previousTimestamp)
+            if (currentTimestamp === undefined || previousTimestamp === undefined)
                 continue;
 
-            const gap = previousTimestamp.getTime() - currentTimestamp.getTime();
+            const gap = previousTimestamp - currentTimestamp;
 
             if (gap >= sessionDurationMs) {
                 // Transcripts last written before the cutoff weren't read, and
                 // their rows could fill the part of this gap before it. Unless the
                 // part after the cutoff spans a session by itself, look further back
                 foundSessionGap = isLastChunk
-                    || previousTimestamp.getTime() - cutoffTime.getTime() >= sessionDurationMs;
+                    || previousTimestamp - cutoffTimeMs >= sessionDurationMs;
                 break;
             }
 
-            continuousWorkStart = currentTimestamp;
+            continuousWorkStartMs = currentTimestamp;
         }
 
         // If we found a gap, we're done
@@ -140,41 +189,39 @@ function findMostRecentBlockStartTime(
         }
     }
 
-    if (!mostRecentTimestamp || !continuousWorkStart) {
+    if (mostRecentTimestampMs === null || continuousWorkStartMs === null) {
         return null;
     }
 
     // Build actual blocks from timestamps going forward
-    const blocks: { start: Date; end: Date }[] = [];
-    const sortedTimestamps = timestamps.slice().sort((a, b) => a.getTime() - b.getTime());
+    const blocks: { startMs: number; endMs: number }[] = [];
+    // timestamps is already sorted descending; iterate backwards for ascending order
+    let currentBlockStartMs: number | null = null;
+    let currentBlockEndMs: number | null = null;
 
-    let currentBlockStart: Date | null = null;
-    let currentBlockEnd: Date | null = null;
-
-    for (const timestamp of sortedTimestamps) {
-        if (timestamp.getTime() < continuousWorkStart.getTime())
+    for (let i = timestamps.length - 1; i >= 0; i--) {
+        const timestampMs = timestamps[i];
+        if (timestampMs === undefined || timestampMs < continuousWorkStartMs)
             continue;
 
-        if (!currentBlockStart || (currentBlockEnd && timestamp.getTime() > currentBlockEnd.getTime())) {
+        if (currentBlockStartMs === null || (currentBlockEndMs !== null && timestampMs > currentBlockEndMs)) {
             // Start new block
-            currentBlockStart = floorToHour(timestamp);
-            currentBlockEnd = new Date(currentBlockStart.getTime() + sessionDurationMs);
-            blocks.push({ start: currentBlockStart, end: currentBlockEnd });
+            currentBlockStartMs = floorToHourMs(timestampMs);
+            currentBlockEndMs = currentBlockStartMs + sessionDurationMs;
+            blocks.push({ startMs: currentBlockStartMs, endMs: currentBlockEndMs });
         }
     }
 
     // Find current block
     for (const block of blocks) {
-        if (now.getTime() >= block.start.getTime() && now.getTime() <= block.end.getTime()) {
+        if (nowMs >= block.startMs && nowMs <= block.endMs) {
             // Verify we have activity in this block
-            const hasActivity = timestamps.some(t => t.getTime() >= block.start.getTime()
-                && t.getTime() <= block.end.getTime()
-            );
+            const hasActivity = timestamps.some(t => t >= block.startMs && t <= block.endMs);
 
             if (hasActivity) {
                 return {
-                    startTime: block.start,
-                    lastActivity: mostRecentTimestamp
+                    startTime: new Date(block.startMs),
+                    lastActivity: new Date(mostRecentTimestampMs)
                 };
             }
         }
@@ -191,20 +238,25 @@ interface TranscriptRow {
 }
 
 /**
- * Gets all timestamps from a JSONL file
+ * Gets all activity timestamps (epoch ms) from a JSONL file
  */
-function getAllTimestampsFromFile(filePath: string): Date[] {
-    const timestamps: Date[] = [];
+function getAllTimestampsFromFile(filePath: string): number[] {
+    const timestamps: number[] = [];
     try {
         for (const line of iterateJsonlLinesSync(filePath)) {
+            // Fast pre-filter: rows without token usage are never block activity
+            if (!line.includes('"usage"')) {
+                continue;
+            }
+
             const json = parseJsonlLine(line) as TranscriptRow | null;
             if (!json) {
                 continue;
             }
 
-            const date = getActivityTimestamp(json);
-            if (date)
-                timestamps.push(date);
+            const timestampMs = getActivityTimestampMs(json);
+            if (timestampMs !== null)
+                timestamps.push(timestampMs);
         }
 
         return timestamps;
@@ -214,9 +266,9 @@ function getAllTimestampsFromFile(filePath: string): Date[] {
 }
 
 /**
- * Gets when a transcript row was served, or null when the row isn't block activity
+ * Gets when a transcript row was served (epoch ms), or null when the row isn't block activity
  */
-function getActivityTimestamp(json: TranscriptRow): Date | null {
+function getActivityTimestampMs(json: TranscriptRow): number | null {
     // Only treat entries with real token usage as block activity
     const usage = json.message?.usage;
     if (!usage)
@@ -239,15 +291,15 @@ function getActivityTimestamp(json: TranscriptRow): Date | null {
     if (typeof timestamp !== 'string')
         return null;
 
-    const date = new Date(timestamp);
-    return Number.isNaN(date.getTime()) ? null : date;
+    const timestampMs = Date.parse(timestamp);
+    return Number.isNaN(timestampMs) ? null : timestampMs;
 }
 
 /**
- * Floors a timestamp to the beginning of the hour (matching existing logic)
+ * Floors an epoch ms timestamp to the beginning of the UTC hour (matching existing logic)
  */
-function floorToHour(timestamp: Date): Date {
-    const floored = new Date(timestamp);
+function floorToHourMs(timestampMs: number): number {
+    const floored = new Date(timestampMs);
     floored.setUTCMinutes(0, 0, 0);
-    return floored;
+    return floored.getTime();
 }

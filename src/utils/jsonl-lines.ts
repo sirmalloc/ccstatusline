@@ -9,7 +9,7 @@ export const JSONL_READ_CHUNK_BYTES = 1024 * 1024;
  * line separators or lone carriage returns as record boundaries.
  */
 class JsonlLineSplitter {
-    private decoder = new StringDecoder('utf8');
+    private decoder: StringDecoder | null = null;
     private readonly fragments: string[] = [];
     private hasBytesInLine = false;
     private isFirstLine = true;
@@ -19,17 +19,41 @@ class JsonlLineSplitter {
         let newline = chunk.indexOf(0x0a, start);
 
         while (newline !== -1) {
-            this.append(chunk.subarray(start, newline));
-            const line = this.finishLine();
-            if (line !== null) {
-                yield line;
+            if (!this.hasBytesInLine) {
+                // Fast path: the entire line lives inside this chunk — decode directly
+                // without allocating a StringDecoder, subarray, or fragments array.
+                let lineStart = start;
+                let lineEnd = newline;
+                if (lineEnd > lineStart && chunk[lineEnd - 1] === 0x0d) {
+                    lineEnd -= 1;
+                }
+                if (this.isFirstLine) {
+                    this.isFirstLine = false;
+                    if (lineEnd - lineStart >= 3
+                        && chunk[lineStart] === 0xef
+                        && chunk[lineStart + 1] === 0xbb
+                        && chunk[lineStart + 2] === 0xbf) {
+                        lineStart += 3;
+                    }
+                }
+                if (lineEnd > lineStart) {
+                    yield chunk.toString('utf8', lineStart, lineEnd);
+                }
+            } else {
+                this.append(chunk.subarray(start, newline));
+                const line = this.finishLine();
+                if (line !== null) {
+                    yield line;
+                }
             }
 
             start = newline + 1;
             newline = chunk.indexOf(0x0a, start);
         }
 
-        this.append(chunk.subarray(start));
+        if (start < chunk.length) {
+            this.append(chunk.subarray(start));
+        }
     }
 
     * end(): Generator<string> {
@@ -49,6 +73,7 @@ class JsonlLineSplitter {
         }
 
         this.hasBytesInLine = true;
+        this.decoder ??= new StringDecoder('utf8');
         const decoded = this.decoder.write(bytes);
         if (decoded.length > 0) {
             this.fragments.push(decoded);
@@ -56,14 +81,16 @@ class JsonlLineSplitter {
     }
 
     private finishLine(): string | null {
-        const decodedTail = this.decoder.end();
+        const decodedTail = this.decoder ? this.decoder.end() : '';
         if (decodedTail.length > 0) {
             this.fragments.push(decodedTail);
         }
 
-        let line = this.fragments.join('');
+        let line = this.fragments.length === 1
+            ? (this.fragments[0] ?? '')
+            : this.fragments.join('');
         this.fragments.length = 0;
-        this.decoder = new StringDecoder('utf8');
+        this.decoder = null;
         this.hasBytesInLine = false;
 
         if (this.isFirstLine) {
@@ -169,6 +196,49 @@ export function* iterateJsonlLinesSync(filePath: string): Generator<string> {
     } finally {
         fs.closeSync(fd);
     }
+}
+
+/**
+ * Reads complete and trailing JSONL lines starting at `startOffset` bytes,
+ * invoking `onLine` for each non-empty line, and returns the exact byte offset
+ * right after the last LF (`\n`) seen so callers can safely resume incremental
+ * reads without losing a partially-written trailing line.
+ */
+export function scanJsonlLinesFromOffsetSync(
+    fd: number,
+    startOffset: number,
+    onLine: (line: string, isComplete: boolean) => void
+): { lastCompleteOffset: number; endOffset: number } {
+    const chunkSize = 64 * 1024;
+    const scratch = Buffer.allocUnsafe(chunkSize);
+    const splitter = new JsonlLineSplitter();
+    let position = startOffset;
+    let lastCompleteOffset = startOffset;
+
+    for (;;) {
+        const bytesRead = fs.readSync(fd, scratch, 0, chunkSize, position);
+        if (bytesRead === 0) {
+            break;
+        }
+
+        const slice = scratch.subarray(0, bytesRead);
+        const lastLf = slice.lastIndexOf(0x0a);
+        if (lastLf !== -1) {
+            lastCompleteOffset = position + lastLf + 1;
+        }
+
+        for (const line of splitter.write(slice)) {
+            onLine(line, true);
+        }
+
+        position += bytesRead;
+    }
+
+    for (const line of splitter.end()) {
+        onLine(line, false);
+    }
+
+    return { lastCompleteOffset, endOffset: position };
 }
 
 /**

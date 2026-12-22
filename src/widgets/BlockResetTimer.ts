@@ -18,16 +18,13 @@ import {
     resolveUsageWindowWithFallback
 } from '../utils/usage';
 
-import { isHidden } from './shared/hideable';
 import {
     LOCALE_EDITOR_ACTION,
-    renderUsageLocaleEditor
-} from './shared/locale-editor';
-import { formatRawOrLabeledValue } from './shared/raw-or-labeled';
-import {
     TIMEZONE_EDITOR_ACTION,
-    renderUsageTimezoneEditor
-} from './shared/timezone-editor';
+    getWidgetEditors
+} from './shared/editor-registry';
+import { isHidden } from './shared/hideable';
+import { formatRawOrLabeledValue } from './shared/raw-or-labeled';
 import {
     SESSION_UNDER_LIMIT_HIDEABLE_STATE,
     USAGE_NO_DATA_HIDEABLE_STATE,
@@ -181,11 +178,11 @@ export class BlockResetTimerWidget implements Widget {
 
     renderEditor(props: WidgetEditorProps): React.ReactElement | null {
         if (props.action === LOCALE_EDITOR_ACTION) {
-            return renderUsageLocaleEditor(props);
+            return getWidgetEditors().renderUsageLocaleEditor(props);
         }
 
         if (props.action === TIMEZONE_EDITOR_ACTION) {
-            return renderUsageTimezoneEditor(props);
+            return getWidgetEditors().renderUsageTimezoneEditor(props);
         }
 
         return null;
