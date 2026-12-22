@@ -281,18 +281,16 @@ export class CurrentWorkingDirWidget implements Widget {
 
     private abbreviateHomeDir(path: string): string {
         const homeDir = os.homedir();
-        if (path === homeDir) {
+        // Windows session paths may use forward slashes even when homedir uses backslashes.
+        // Normalize only for comparison so the label keeps the input's separators.
+        const windowsHome = /^[A-Za-z]:[\\/]|^\\\\/.test(homeDir);
+        const home = windowsHome ? homeDir.replace(/\\/g, '/') : homeDir;
+        const cwd = windowsHome ? path.replace(/\\/g, '/') : path;
+        if (cwd === home) {
             return '~';
         }
 
-        if (path.startsWith(homeDir)) {
-            const boundaryChar = path[homeDir.length];
-            if (boundaryChar !== '/' && boundaryChar !== '\\') {
-                return path;
-            }
-            return '~' + path.slice(homeDir.length);
-        }
-        return path;
+        return cwd.startsWith(home + '/') ? '~' + path.slice(homeDir.length) : path;
     }
 
     private abbreviatePath(path: string): string {
