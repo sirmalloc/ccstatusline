@@ -16,10 +16,11 @@ import {
 
 export { getMatchSegments } from './fuzzy';
 
-// Create widget registry
-const widgetRegistry = new Map<WidgetItemType, Widget>(
-    WIDGET_MANIFEST.map((entry): [WidgetItemType, Widget] => [entry.type, entry.create()])
+// Create lazy widget registry (instantiates each widget class only when requested)
+const widgetFactories = new Map<WidgetItemType, () => Widget>(
+    WIDGET_MANIFEST.map((entry): [WidgetItemType, () => Widget] => [entry.type, entry.create])
 );
+const widgetRegistry = new Map<WidgetItemType, Widget>();
 const layoutWidgetTypes = new Set<WidgetItemType>(LAYOUT_WIDGET_MANIFEST.map(entry => entry.type));
 
 export const LEGACY_WIDGET_TYPE_ALIASES: Record<string, WidgetItemType> = { 'git-pr': 'git-review' };
@@ -36,7 +37,18 @@ export function upgradeLegacyWidgetTypes(lines: WidgetItem[][]): WidgetItem[][] 
 }
 
 export function getWidget(type: WidgetItemType): Widget | null {
-    return widgetRegistry.get(resolveLegacyWidgetType(type)) ?? null;
+    const resolved = resolveLegacyWidgetType(type);
+    const existing = widgetRegistry.get(resolved);
+    if (existing) {
+        return existing;
+    }
+    const factory = widgetFactories.get(resolved);
+    if (!factory) {
+        return null;
+    }
+    const instance = factory();
+    widgetRegistry.set(resolved, instance);
+    return instance;
 }
 
 /**
@@ -147,6 +159,6 @@ export function filterWidgetCatalog(catalog: WidgetCatalogEntry[], category: str
 
 export function isKnownWidgetType(type: string): boolean {
     const resolved = resolveLegacyWidgetType(type);
-    return widgetRegistry.has(resolved)
+    return widgetFactories.has(resolved)
         || layoutWidgetTypes.has(resolved);
 }

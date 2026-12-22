@@ -27,6 +27,7 @@ import {
 import { isInsideJjRepo } from '../utils/jj';
 
 import { makeModifierText } from './shared/editor-display';
+import { getGraphemes } from './shared/graphemes';
 import {
     NO_GIT_HIDEABLE_STATE,
     isHidden
@@ -44,7 +45,6 @@ import {
     getSymbolKeybind,
     renderSymbolOverrideEditor
 } from './shared/symbol-override';
-import { getGraphemes } from './shared/text-cursor';
 
 const DEFAULT_SYMBOL = '⎇';
 const LINK_KEY = 'linkToRepo';

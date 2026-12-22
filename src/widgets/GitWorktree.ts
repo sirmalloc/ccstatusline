@@ -13,6 +13,7 @@ import {
 } from '../utils/git';
 
 import { makeModifierText } from './shared/editor-display';
+import { getGraphemes } from './shared/graphemes';
 import {
     NO_GIT_HIDEABLE_STATE,
     isHidden
@@ -22,7 +23,6 @@ import {
     getSymbolKeybind,
     renderSymbolOverrideEditor
 } from './shared/symbol-override';
-import { getGraphemes } from './shared/text-cursor';
 
 const DEFAULT_SYMBOL = '𖠰';
 

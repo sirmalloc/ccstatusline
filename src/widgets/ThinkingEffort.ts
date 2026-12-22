@@ -1,4 +1,4 @@
-import React from 'react';
+import type React from 'react';
 
 import { getColorLevelString } from '../types/ColorLevel';
 import type { RenderContext } from '../types/RenderContext';
@@ -21,8 +21,8 @@ import {
 import { makeModifierText } from './shared/editor-display';
 import {
     EDIT_LEVEL_COLORS_ACTION,
-    EffortColorsEditor
-} from './shared/effort-colors-editor';
+    getWidgetEditors
+} from './shared/editor-registry';
 import {
     THINKING_EFFORT_DEFAULT_COLOR,
     THINKING_EFFORT_LABEL,
@@ -123,7 +123,7 @@ export class ThinkingEffortWidget implements Widget {
     }
 
     renderEditor(props: WidgetEditorProps): React.ReactElement {
-        return React.createElement(EffortColorsEditor, props);
+        return getWidgetEditors().renderEffortColorsEditor(props);
     }
 
     // Level colors paint only the level, so the renderer colors the label and
