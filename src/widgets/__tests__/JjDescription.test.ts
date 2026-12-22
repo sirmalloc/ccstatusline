@@ -59,6 +59,7 @@ describe('JjDescriptionWidget', () => {
         expect(mockExecFileSync.mock.calls[0]?.[1]).toEqual(['--color=never', 'root']);
         expect(mockExecFileSync.mock.calls[1]?.[1]).toEqual([
             '--color=never',
+            '--ignore-working-copy',
             'log',
             '--no-graph',
             '-r',

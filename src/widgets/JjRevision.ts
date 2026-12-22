@@ -4,7 +4,7 @@ import type {
     WidgetEditorProps,
     WidgetItem
 } from '../types/Widget';
-import { runJjArgs } from '../utils/jj';
+import { runJjReadOnlyArgs } from '../utils/jj';
 
 import { JjWidgetBase } from './shared/jj-widget-base';
 import { formatRawOrLabeledValue } from './shared/raw-or-labeled';
@@ -25,7 +25,7 @@ export class JjRevisionWidget extends JjWidgetBase {
     getDisplayName(): string { return 'JJ Revision'; }
 
     protected getValue(context: RenderContext): string | null {
-        return runJjArgs([
+        return runJjReadOnlyArgs([
             'log',
             '--no-graph',
             '-r',

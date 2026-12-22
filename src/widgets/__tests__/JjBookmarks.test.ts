@@ -75,6 +75,7 @@ describe('JjBookmarksWidget', () => {
         expect(mockExecFileSync.mock.calls[1]?.[0]).toBe('jj');
         expect(mockExecFileSync.mock.calls[1]?.[1]).toEqual([
             '--color=never',
+            '--ignore-working-copy',
             'log',
             '--no-graph',
             '-r',

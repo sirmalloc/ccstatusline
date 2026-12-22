@@ -33,6 +33,14 @@ export function runJjArgs(args: string[], context: RenderContext, allowEmpty = f
     }
 }
 
+// For calls whose output doesn't depend on a fresh snapshot of the working copy.
+// A snapshot writes a jj operation and then the working-copy state, so a render
+// killed between the two (the timeout above, or a cancelled render) leaves the
+// workspace stale for the user's next jj command
+export function runJjReadOnlyArgs(args: string[], context: RenderContext, allowEmpty = false): string | null {
+    return runJjArgs(['--ignore-working-copy', ...args], context, allowEmpty);
+}
+
 export function isInsideJjRepo(context: RenderContext): boolean {
     return runJjArgs(['root'], context) !== null;
 }
