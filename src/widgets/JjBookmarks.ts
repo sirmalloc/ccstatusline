@@ -4,7 +4,7 @@ import type {
     WidgetEditorProps,
     WidgetItem
 } from '../types/Widget';
-import { runJjArgs } from '../utils/jj';
+import { runJjReadOnlyArgs } from '../utils/jj';
 
 import { JjWidgetBase } from './shared/jj-widget-base';
 import { formatRawOrLabeledValue } from './shared/raw-or-labeled';
@@ -28,7 +28,7 @@ export class JjBookmarksWidget extends JjWidgetBase {
     protected getValue(context: RenderContext): string | null {
         // One line per head: jj prints each commit's template output back to
         // back, so two bookmarked heads (@ on a merge) would run together
-        const output = runJjArgs([
+        const output = runJjReadOnlyArgs([
             'log',
             '--no-graph',
             '-r',

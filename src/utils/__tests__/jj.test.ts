@@ -12,7 +12,8 @@ import * as executablePath from '../executable-path';
 import {
     getJjChangeCounts,
     isInsideJjRepo,
-    runJjArgs
+    runJjArgs,
+    runJjReadOnlyArgs
 } from '../jj';
 
 import { mockExecutableResolution } from './executable-path-test-helpers';
@@ -89,6 +90,21 @@ describe('jj utils', () => {
                 '--color=never',
                 'log',
                 '--no-graph',
+                '-r',
+                '@',
+                '-T',
+                'change_id.shortest()'
+            ]);
+        });
+
+        it('leaves the working copy unsnapshotted for read-only calls', () => {
+            mockExecFileSync.mockReturnValue('zs');
+
+            expect(runJjReadOnlyArgs(['log', '-r', '@', '-T', 'change_id.shortest()'], {})).toBe('zs');
+            expect(mockExecFileSync.mock.calls[0]?.[1]).toEqual([
+                '--color=never',
+                '--ignore-working-copy',
+                'log',
                 '-r',
                 '@',
                 '-T',

@@ -192,7 +192,7 @@ The same menu controls these ccstatusline cache settings, saved with **Save & Ex
 | Custom Command Cache TTL | `customCommandCacheTtlSeconds` | 0 seconds | 0–60 seconds | Run commands on every render |
 | Terminal Width Cache TTL | `terminalWidthCacheTtlSeconds` | 5 seconds | 0–300 seconds | Re-probe on every render, even after no width was found |
 
-Git commands run on cache misses with a five-second timeout. Persistent caches are separate for each repository and working directory, so sessions in different subdirectories do not evict each other's results. The cache lifetime starts when each command finishes, including failed or timed-out commands. Calls are skipped when ccstatusline can determine that the directory is outside any repository. JJ commands also have a five-second timeout. A timed-out command follows the normal missing-data path for its widget.
+Git commands run on cache misses with a five-second timeout. Persistent caches are separate for each repository and working directory, so sessions in different subdirectories do not evict each other's results. The cache lifetime starts when each command finishes, including failed or timed-out commands. Calls are skipped when ccstatusline can determine that the directory is outside any repository. JJ commands also have a five-second timeout. JJ Revision, JJ Bookmarks, JJ Description and JJ Workspace don't snapshot the working copy, so they never write to the repository; in a colocated repository they show a git commit or branch switch after the next jj command that snapshots. A timed-out command follows the normal missing-data path for its widget.
 
 ### Status line empty in one folder but fine elsewhere
 
