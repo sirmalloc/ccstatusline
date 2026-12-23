@@ -9,6 +9,7 @@ import type {
 import { getContextWindowMetrics } from '../utils/context-window';
 import {
     getContextConfig,
+    getContextWindowEnvOverride,
     getModelContextIdentifier
 } from '../utils/model-context';
 import {
@@ -18,11 +19,17 @@ import {
 import { formatTokens } from '../utils/renderer';
 import { makeUsageProgressBar } from '../utils/usage';
 
+import {
+    isMetadataFlagEnabled,
+    toggleMetadataFlag
+} from './shared/metadata';
 import { makeLineProgressBar } from './shared/progress-bar';
 import { formatRawOrLabeledValue } from './shared/raw-or-labeled';
 import { makeSliderBar } from './shared/usage-display';
 
 const LABEL = 'Context: ';
+const COMPACT_WINDOW_KEY = 'compactWindow';
+const TOGGLE_COMPACT_WINDOW_ACTION = 'toggle-compact-window';
 
 type DisplayMode = 'progress' | 'progress-short' | 'slider' | 'slider-only' | 'line';
 
@@ -36,6 +43,28 @@ function getDisplayMode(item: WidgetItem): DisplayMode {
 
 function isBarSliderMode(mode: DisplayMode): boolean {
     return mode === 'slider' || mode === 'slider-only';
+}
+
+/**
+ * The window size behind a reported percentage, which the payload doesn't include.
+ *
+ * @remarks
+ * Claude Code 2.1.336+ reports the percentage of the auto-compact window, or of
+ * the full window when auto-compact is off; older versions always use the full
+ * window. The percentage may be a whole number, so this picks the roundest size
+ * within a point of it, which keeps the total steady between renders. Null when
+ * the percentage is too low to be precise, or capped at 100.
+ */
+function inferReportedWindow(used: number, percent: number, fullWindow: number): number | null {
+    if (percent < 10 || percent >= 100) {
+        return null;
+    }
+
+    const smallest = (used * 100) / (percent + 1);
+    const largest = (used * 100) / (percent - 1);
+    const estimate = (used * 100) / percent;
+    const candidates = [fullWindow, ...[100000, 50000, 10000, 1000].map(step => Math.round(estimate / step) * step)];
+    return candidates.find(size => size >= smallest && size <= largest) ?? estimate;
 }
 
 export class ContextBarWidget implements Widget {
@@ -59,6 +88,10 @@ export class ContextBarWidget implements Widget {
             modifiers.push('line bar');
         }
 
+        if (isMetadataFlagEnabled(item, COMPACT_WINDOW_KEY)) {
+            modifiers.push('compact window');
+        }
+
         return {
             displayText: this.getDisplayName(),
             modifierText: modifiers.length > 0 ? `(${modifiers.join(', ')})` : undefined
@@ -66,6 +99,10 @@ export class ContextBarWidget implements Widget {
     }
 
     handleEditorAction(action: string, item: WidgetItem): WidgetItem | null {
+        if (action === TOGGLE_COMPACT_WINDOW_ACTION) {
+            return toggleMetadataFlag(item, COMPACT_WINDOW_KEY);
+        }
+
         if (action !== 'toggle-progress') {
             return null;
         }
@@ -124,28 +161,36 @@ export class ContextBarWidget implements Widget {
             return null;
         }
 
-        const percent = (used / total) * 100;
+        // usedPercentage is worked out from the full window when none is reported,
+        // and an explicit window override replaces the reported window.
+        const usesReportedPercent = isMetadataFlagEnabled(item, COMPACT_WINDOW_KEY)
+            && typeof context.data?.context_window?.used_percentage === 'number'
+            && getContextWindowEnvOverride() === null;
+        const reportedPercent = usesReportedPercent ? contextWindowMetrics.usedPercentage : null;
+        const shownTotal = reportedPercent === null ? total : inferReportedWindow(used, reportedPercent, total);
+        const percent = reportedPercent ?? (used / total) * 100;
         const clampedPercent = Math.max(0, Math.min(100, percent));
         const usedDisplay = formatTokens(used, tokenFormat, 0);
-        const totalDisplay = formatTokens(total, tokenFormat, 0);
+        const tokensDisplay = shownTotal === null ? usedDisplay : `${usedDisplay}/${formatTokens(shownTotal, tokenFormat, 0)}`;
         const percentDisplay = formatPercent(clampedPercent, percentFormat, 0);
 
         if (isBarSliderMode(displayMode)) {
             const slider = makeSliderBar(clampedPercent);
-            const sliderDisplay = displayMode === 'slider' ? `${slider} ${usedDisplay}/${totalDisplay} (${percentDisplay})` : slider;
+            const sliderDisplay = displayMode === 'slider' ? `${slider} ${tokensDisplay} (${percentDisplay})` : slider;
             return formatRawOrLabeledValue(item, this.getLabelPrefix(), sliderDisplay);
         }
 
         const barWidth = displayMode === 'progress' ? 32 : 16;
         const bar = displayMode === 'line' ? makeLineProgressBar(clampedPercent) : makeUsageProgressBar(clampedPercent, barWidth);
-        const display = `${bar} ${usedDisplay}/${totalDisplay} (${percentDisplay})`;
+        const display = `${bar} ${tokensDisplay} (${percentDisplay})`;
 
         return formatRawOrLabeledValue(item, this.getLabelPrefix(), display);
     }
 
     getCustomKeybinds(): CustomKeybind[] {
         return [
-            { key: 'p', label: '(p)rogress toggle', action: 'toggle-progress' }
+            { key: 'p', label: '(p)rogress toggle', action: 'toggle-progress' },
+            { key: 'w', label: 'compact (w)indow', action: TOGGLE_COMPACT_WINDOW_ACTION }
         ];
     }
 

@@ -71,9 +71,15 @@ Block Usage was previously named Session Usage. Its default label is now `5h:`, 
 
 An explicit per-model quota at 0% is shown even when its reset timestamp is still missing; the time cursor appears only once a usable window is available. Weekly Fable Usage uses the label `Weekly Fable:` and stays empty when the API reports no Fable quota.
 
+### Context Bar compact window
+
+**Context Bar** measures against the full context window by default. Press `w` in the items editor to measure against Claude Code's [auto-compact window](https://code.claude.com/docs/en/model-config#context-window-and-auto-compaction) instead, for example `200k/400k (50%)` rather than `200k/1.0M (20%)`.
+
+This mode uses the percentage Claude Code reports, which is relative to the auto-compact window since Claude Code 2.1.336, or to the full window in older versions and when auto-compact is off. The payload does not include the auto-compact window size, so the total is worked out from the token count and that percentage. It is approximate, and is left out below 10% and at 100%. Claude Code compacts shortly before the window is full, so the bar does not usually reach 100%. When no percentage is reported, or `CCSTATUSLINE_CONTEXT_WINDOW_SIZE` is set, the bar uses the full window.
+
 ### Usable context estimate
 
-**Context % (usable)** estimates the budget available before auto-compaction. It uses 80% of the full context window by default. These Claude Code settings affect only this widget's usable budget; **Context Window**, **Context %**, and **Context Bar** continue to describe the full window.
+**Context % (usable)** estimates the budget available before auto-compaction. It uses 80% of the full context window by default. These Claude Code settings affect only this widget's usable budget; **Context Window**, **Context %**, and **Context Bar** do not read them.
 
 - `CLAUDE_CODE_AUTO_COMPACT_WINDOW` sets the compaction window in tokens, ahead of Claude Code's top-level `autoCompactWindow` setting. Environment values accept numbers or `k`/`M` suffixes and are bounded to 100,000–1,000,000 tokens, then capped at the full model window. Suffixes require Claude Code 2.1.304 or later.
 - Settings are read from Claude Code's user directory (`CLAUDE_CONFIG_DIR`, otherwise `~/.claude`) and the payload's project directory. Project-local settings override project settings, then user-local and user settings. The reader refreshes these values on each render and leaves malformed files untouched.
@@ -346,7 +352,7 @@ Widget-specific shortcuts:
 - **Block Timer**: `p` cycle time/full bar/medium bar/short bar/short bar only/line bar, `s` toggle compact time, `v` invert fill in progress mode
 - **Block Reset Timer**: `p` cycle time/full bar/medium bar/short bar/short bar only/line bar, `s` toggle compact time/date, `t` toggle exact reset date/time, `f` toggle 12/24-hour display in date mode, `z` edit timezone in date mode, `l` edit locale in date mode, `v` invert fill in progress mode
 - **Weekly Reset Timer**: `p` cycle time/full bar/medium bar/short bar/short bar only/line bar, `s` toggle compact time/date, `t` toggle exact reset date/time, `o` toggle hours-only in time mode, `f` toggle 12/24-hour display in date mode, `z` edit timezone in date mode, `l` edit locale in date mode, `v` invert fill in progress mode
-- **Context Bar**: `p` cycle medium/full/short/short-only/line progress bar
+- **Context Bar**: `p` cycle medium/full/short/short-only/line progress bar, `w` toggle measuring against the auto-compact window instead of the full window
 - **Compaction Counter**: `v` cycle value (count/auto/manual/unknown/reclaimed), `f` cycle format, `n` toggle Nerd Font icon in icon mode, `s` toggle trigger split (auto/manual/unknown), `t` toggle tokens reclaimed
 - **Cache widgets** (Cache Hit Rate, Cache Read, Cache Write): `t` toggle turn/session scope
 - **Cache Timer**: `t` cycle the fallback 5-minute/1-hour TTL (reported `5m`/`1h` takes precedence), `s` toggle compact time, `g` customize the working/fresh/draining/urgent/cold glyphs; Working is used only in the transcript fallback; Backspace in the glyph editor renders that state without one

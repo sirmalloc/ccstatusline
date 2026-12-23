@@ -191,6 +191,80 @@ describe('ContextBarWidget', () => {
         expect(widget.getEditorDisplay(item).modifierText).toBe('(line bar)');
     });
 
+    describe('compact window mode', () => {
+        const compactItem: WidgetItem = { id: 'ctx', type: 'context-bar', metadata: { compactWindow: 'true' } };
+
+        function render(item: WidgetItem, inputTokens: number, usedPercentage: number | null, windowSize = 1000000): string | null {
+            const context: RenderContext = {
+                data: {
+                    context_window: {
+                        context_window_size: windowSize,
+                        used_percentage: usedPercentage,
+                        current_usage: {
+                            input_tokens: inputTokens,
+                            output_tokens: 1000,
+                            cache_creation_input_tokens: 0,
+                            cache_read_input_tokens: 0
+                        }
+                    }
+                }
+            };
+            return new ContextBarWidget().render(item, context, DEFAULT_SETTINGS);
+        }
+
+        it('keeps measuring against the full window by default', () => {
+            expect(render({ id: 'ctx', type: 'context-bar' }, 200000, 50)).toBe('Context: [bar:20.0:16] 200k/1.0M (20%)');
+        });
+
+        it('measures against the auto-compact window behind the reported percentage', () => {
+            expect(render(compactItem, 200000, 50)).toBe('Context: [bar:50.0:16] 200k/400k (50%)');
+        });
+
+        it.each([
+            [42000, 10, '400k'],
+            [187000, 47, '400k'],
+            [367000, 92, '400k'],
+            [187000, 46, '400k'],
+            [125000, 50, '250k'],
+            [190000, 50, '380k']
+        ])('does not let percentage rounding move the total (%i tokens at %i%%)', (tokens, percent, total) => {
+            expect(render(compactItem, tokens, percent)).toContain(`/${total} (${percent}%)`);
+        });
+
+        it.each([[30000, 8], [420000, 100]])('omits the total when the percentage cannot give it (%i tokens at %i%%)', (tokens, percent) => {
+            expect(render(compactItem, tokens, percent)).toBe(`Context: [bar:${percent}.0:16] ${tokens / 1000}k (${percent}%)`);
+        });
+
+        it('shows the full window when the reported percentage is measured against it', () => {
+            expect(render(compactItem, 200000, 20)).toBe('Context: [bar:20.0:16] 200k/1.0M (20%)');
+            expect(render(compactItem, 98000, 49, 200000)).toBe('Context: [bar:49.0:16] 98k/200k (49%)');
+        });
+
+        it('falls back to the full window without a reported percentage', () => {
+            expect(render(compactItem, 200000, null)).toBe('Context: [bar:20.0:16] 200k/1.0M (20%)');
+            expect(render(compactItem, 30000, null)).toBe('Context: [bar:3.0:16] 30k/1.0M (3%)');
+        });
+
+        it('lets the context window override take precedence', () => {
+            vi.stubEnv('CCSTATUSLINE_CONTEXT_WINDOW_SIZE', '500k');
+            try {
+                expect(render(compactItem, 200000, 50)).toBe('Context: [bar:40.0:16] 200k/500k (40%)');
+            } finally {
+                vi.unstubAllEnvs();
+            }
+        });
+
+        it('toggles from the editor alongside the display mode', () => {
+            const widget = new ContextBarWidget();
+            const on = widget.handleEditorAction('toggle-compact-window', { id: 'ctx', type: 'context-bar', metadata: { display: 'line' } });
+
+            expect(on?.metadata).toEqual({ display: 'line', compactWindow: 'true' });
+            expect(on && widget.getEditorDisplay(on).modifierText).toBe('(line bar, compact window)');
+            expect(on && widget.handleEditorAction('toggle-compact-window', on)?.metadata?.compactWindow).toBe('false');
+            expect(widget.getCustomKeybinds()).toContainEqual({ key: 'w', label: 'compact (w)indow', action: 'toggle-compact-window' });
+        });
+    });
+
     it('formats context preview samples with the selected styles', () => {
         const context: RenderContext = { isPreview: true };
 
