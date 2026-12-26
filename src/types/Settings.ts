@@ -12,6 +12,10 @@ export const CURRENT_VERSION = 4;
 export const DefaultPaddingSideSchema = z.enum(['both', 'left', 'right']);
 export type DefaultPaddingSide = z.infer<typeof DefaultPaddingSideSchema>;
 
+// How the 5-hour block forecast weights recent usage when measuring the pace
+export const BlockForecastModeSchema = z.enum(['standard', 'trapezoid']);
+export type BlockForecastMode = z.infer<typeof BlockForecastModeSchema>;
+
 export const InstallationMetadataSchema = z.discriminatedUnion('method', [
     z.object({
         method: z.literal('auto-update'),
@@ -77,6 +81,7 @@ export const SettingsSchema = z.object({
     // gitCacheTtlSeconds above, where 0 means "never expire".
     terminalWidthCacheTtlSeconds: z.number().min(0).max(300).default(5),
     customCommandCacheTtlSeconds: z.number().min(0).max(60).default(0),
+    blockForecastMode: BlockForecastModeSchema.default('standard'),
     minimalistMode: z.boolean().default(false),
     powerline: PowerlineConfigSchema.default({
         enabled: false,

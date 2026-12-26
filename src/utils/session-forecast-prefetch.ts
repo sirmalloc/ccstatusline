@@ -1,5 +1,6 @@
 import type { RenderUsageData } from '../types/RenderContext';
 import type { SessionForecast } from '../types/SessionForecast';
+import type { BlockForecastMode } from '../types/Settings';
 import type { WidgetItem } from '../types/Widget';
 import { isAtSessionLimit } from '../widgets/shared/usage-display';
 
@@ -23,7 +24,8 @@ const SESSION_FORECAST_WIDGET_TYPES = new Set(['block-forecast', 'block-limit-ti
 export function computeSessionForecastIfNeeded(
     lines: WidgetItem[][],
     usageData: RenderUsageData | null,
-    deps: SessionUsageHistoryDeps = getDefaultSessionUsageHistoryDeps()
+    deps: SessionUsageHistoryDeps = getDefaultSessionUsageHistoryDeps(),
+    mode: BlockForecastMode = 'standard'
 ): SessionForecast | null {
     if (!lines.some(line => line.some(item => SESSION_FORECAST_WIDGET_TYPES.has(item.type)))) {
         return null;
@@ -47,5 +49,5 @@ export function computeSessionForecastIfNeeded(
     if (isAtSessionLimit({ usageData })) {
         return null;
     }
-    return forecastSessionUsage({ readings, nowMs, resetAtMs, percent: clampedPercent });
+    return forecastSessionUsage({ readings, nowMs, resetAtMs, percent: clampedPercent, mode });
 }

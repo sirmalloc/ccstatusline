@@ -61,6 +61,7 @@ describe('CurrentWorkingDirWidget', () => {
         gitCacheTtlSeconds: 5,
         terminalWidthCacheTtlSeconds: 5,
         customCommandCacheTtlSeconds: 5,
+        blockForecastMode: 'standard',
         minimalistMode: false,
         powerline: {
             enabled: false,

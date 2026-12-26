@@ -157,7 +157,12 @@ async function renderMultipleLines(data: StatusJSON, rawData: Record<string, unk
         prefetchClaudeStatusIfNeeded(lines),
         hasAccountEmailWidget ? fetchAccountEmail() : Promise.resolve(undefined)
     ]);
-    const sessionForecast = computeSessionForecastIfNeeded(lines, usageData, getDefaultSessionUsageHistoryDeps(data, usageData));
+    const sessionForecast = computeSessionForecastIfNeeded(
+        lines,
+        usageData,
+        getDefaultSessionUsageHistoryDeps(data, usageData),
+        settings.blockForecastMode
+    );
 
     const tokenMetrics = transcriptAnalysis?.tokenMetrics ?? null;
     const sessionDuration = transcriptAnalysis?.sessionDuration ?? null;
