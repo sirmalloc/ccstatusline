@@ -1572,6 +1572,7 @@ export const App: React.FC = () => {
                         gitCacheTtlSeconds={settings.gitCacheTtlSeconds}
                         terminalWidthCacheTtlSeconds={settings.terminalWidthCacheTtlSeconds}
                         customCommandCacheTtlSeconds={settings.customCommandCacheTtlSeconds}
+                        blockForecastMode={settings.blockForecastMode}
                         onUpdate={(interval) => {
                             const previous = currentRefreshInterval;
                             setCurrentRefreshInterval(interval);
@@ -1612,6 +1613,13 @@ export const App: React.FC = () => {
                                 color: 'green'
                             });
                             setScreen('main');
+                        }}
+                        onBlockForecastModeUpdate={(mode) => {
+                            // Stays on this screen, where the row shows the new mode
+                            setSettings({
+                                ...settings,
+                                blockForecastMode: mode
+                            });
                         }}
                         onCustomCommandCacheTtlUpdate={(ttlSeconds) => {
                             setSettings({

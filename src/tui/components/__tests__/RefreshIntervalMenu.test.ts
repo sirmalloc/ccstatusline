@@ -8,6 +8,7 @@ import {
     vi
 } from 'vitest';
 
+import type { BlockForecastMode } from '../../../types/Settings';
 import { waitFor } from '../../__tests__/helpers/wait-for-ink';
 import {
     RefreshIntervalMenu,
@@ -169,11 +170,11 @@ describe('buildConfigureStatusLineItems', () => {
         expect(items[0]?.disabled).toBeFalsy();
     });
 
-    it('should ask for an install before the refresh interval, keeping the cache TTLs editable', () => {
+    it('should ask for an install before the refresh interval, keeping the other settings editable', () => {
         const items = buildConfigureStatusLineItems(10, true, 5, 5, 5, false);
         expect(items[0]?.sublabel).toBe('(install first)');
         expect(items[0]?.disabled).toBe(true);
-        expect(items.slice(1).map(item => item.disabled)).toEqual([undefined, undefined, undefined]);
+        expect(items.slice(1).map(item => item.disabled)).toEqual([undefined, undefined, undefined, undefined]);
 
         // An install wouldn't help an older Claude Code
         expect(buildConfigureStatusLineItems(null, false, 5, 5, 5, false)[0]?.sublabel).toContain('requires Claude Code');
@@ -210,6 +211,13 @@ describe('buildConfigureStatusLineItems', () => {
     it('should describe zero Terminal Width cache TTL as disabled', () => {
         const items = buildConfigureStatusLineItems(10, true, 5, 5, 0);
         expect(items[3]?.sublabel).toBe('(disabled)');
+    });
+
+    it('should show the block forecast mode, standard by default', () => {
+        const items = buildConfigureStatusLineItems(10, true, 5, 5, 5);
+        expect(items[4]?.label).toContain('Block Forecast Mode');
+        expect(items[4]?.sublabel).toBe('(Standard 30m)');
+        expect(buildConfigureStatusLineItems(10, true, 5, 5, 5, true, 'trapezoid')[4]?.sublabel).toBe('(Trapezoid 25-35m)');
     });
 });
 
@@ -489,6 +497,62 @@ describe('RefreshIntervalMenu', () => {
             await press(stdin, stdout, '\r', 'Enter custom command cache TTL in seconds (0-60):');
             expect(onUpdate).not.toHaveBeenCalled();
             expect(onCustomCommandCacheTtlUpdate).not.toHaveBeenCalled();
+            expect(onBack).not.toHaveBeenCalled();
+        } finally {
+            instance.unmount();
+            instance.cleanup();
+            stdin.destroy();
+            stdout.destroy();
+            stderr.destroy();
+        }
+    });
+
+    it('switches the block forecast mode in place', async () => {
+        const stdin = createMockStdin();
+        const stdout = createMockStdout();
+        const stderr = createMockStdout();
+        const onBlockForecastModeUpdate = vi.fn();
+        const onBack = vi.fn();
+        const Menu = () => {
+            const [mode, setMode] = React.useState<BlockForecastMode>('standard');
+            return React.createElement(RefreshIntervalMenu, {
+                currentInterval: 10,
+                supportsRefreshInterval: true,
+                gitCacheTtlSeconds: 5,
+                customCommandCacheTtlSeconds: 0,
+                terminalWidthCacheTtlSeconds: 5,
+                blockForecastMode: mode,
+                onUpdate: vi.fn(),
+                onGitCacheTtlUpdate: vi.fn(),
+                onCustomCommandCacheTtlUpdate: vi.fn(),
+                onTerminalWidthCacheTtlUpdate: vi.fn(),
+                onBlockForecastModeUpdate: (next) => {
+                    onBlockForecastModeUpdate(next);
+                    setMode(next);
+                },
+                onBack
+            });
+        };
+        const instance = render(React.createElement(Menu), {
+            stdin,
+            stdout,
+            stderr,
+            debug: true,
+            exitOnCtrlC: false,
+            patchConsole: false
+        });
+
+        try {
+            await waitFor(() => {
+                expect(stdout.getOutput()).toMatch(selected('Refresh Interval'));
+            });
+            for (const label of ['Git Cache TTL', 'Custom Command Cache TTL', 'Terminal Width Cache TTL', 'Block Forecast Mode']) {
+                await press(stdin, stdout, '\u001B[B', selected(label));
+            }
+            await press(stdin, stdout, '\r', selected('Block Forecast Mode \\(Trapezoid 25-35m\\)'));
+            await press(stdin, stdout, '\r', selected('Block Forecast Mode \\(Standard 30m\\)'));
+
+            expect(onBlockForecastModeUpdate.mock.calls).toEqual([['trapezoid'], ['standard']]);
             expect(onBack).not.toHaveBeenCalled();
         } finally {
             instance.unmount();

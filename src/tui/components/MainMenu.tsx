@@ -115,7 +115,7 @@ export function buildMainMenuItems(
             // Open before an install too: only its refresh interval needs one
             label: '🔧 Configure Status Line',
             value: 'configureStatusLine',
-            description: 'Set ccstatusline\'s cache TTLs, and Claude Code\'s refresh interval once ccstatusline is installed'
+            description: 'Set ccstatusline\'s cache TTLs and block forecast mode, and Claude Code\'s refresh interval once ccstatusline is installed'
         },
         '-',
         {
