@@ -14,13 +14,25 @@ class JsonlLineSplitter {
     private hasBytesInLine = false;
     private isFirstLine = true;
 
+    private bytesWritten = 0;
+    /** Bytes written up to and including the LF that ended the line finished last. */
+    lineEndOffset = 0;
+
+    /** @param stripBom - Whether the first line may begin with a BOM, as it can only at the start of a file. */
+    constructor(stripBom = true) {
+        this.isFirstLine = stripBom;
+    }
+
     * write(chunk: Buffer): Generator<string> {
+        const chunkOffset = this.bytesWritten;
+        this.bytesWritten += chunk.length;
         let start = 0;
         let newline = chunk.indexOf(0x0a, start);
 
         while (newline !== -1) {
             this.append(chunk.subarray(start, newline));
             const line = this.finishLine();
+            this.lineEndOffset = chunkOffset + newline + 1;
             if (line !== null) {
                 yield line;
             }
@@ -138,6 +150,58 @@ export async function* iterateJsonlLines(filePath: string): AsyncGenerator<strin
         }
     } finally {
         stream.destroy();
+    }
+}
+
+function readIntoBuffer(fd: number, buffer: Buffer, length: number, position: number): Promise<number> {
+    return new Promise((resolve, reject) => {
+        fs.read(fd, buffer, 0, length, position, (error, bytesRead) => {
+            if (error) {
+                reject(error);
+                return;
+            }
+            resolve(bytesRead);
+        });
+    });
+}
+
+export interface JsonlLineAt {
+    line: string;
+    /** Offset just past the LF that ends the line, or null for a final line that has no LF yet. */
+    endOffset: number | null;
+}
+
+/**
+ * Stream the records in bytes `start` to `end` of an open file. `start` must be
+ * the start of a line: 0 or just past an LF. Each complete line comes with the
+ * offset where it ends, so a caller can resume after it; a final line without
+ * an LF may still be being written. The caller keeps ownership of `fd`.
+ */
+export async function* iterateJsonlLinesInRange(fd: number, start: number, end: number): AsyncGenerator<JsonlLineAt> {
+    if (end <= start) {
+        return;
+    }
+
+    // fs.read rather than a read stream: destroying a stream closes its fd
+    // even with autoClose off, in Node and in Bun.
+    const buffer = Buffer.allocUnsafe(Math.min(JSONL_READ_CHUNK_BYTES, end - start));
+    const splitter = new JsonlLineSplitter(start === 0);
+    let position = start;
+
+    while (position < end) {
+        const bytesRead = await readIntoBuffer(fd, buffer, Math.min(buffer.length, end - position), position);
+        if (bytesRead === 0) {
+            break;
+        }
+        position += bytesRead;
+
+        for (const line of splitter.write(buffer.subarray(0, bytesRead))) {
+            yield { line, endOffset: start + splitter.lineEndOffset };
+        }
+    }
+
+    for (const line of splitter.end()) {
+        yield { line, endOffset: null };
     }
 }
 

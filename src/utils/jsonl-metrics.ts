@@ -1,5 +1,6 @@
 import * as fs from 'node:fs';
 import path from 'node:path';
+import { z } from 'zod';
 
 import type {
     SpeedMetrics,
@@ -21,6 +22,7 @@ import {
 } from './context-window';
 import {
     iterateJsonlLines,
+    iterateJsonlLinesInRange,
     parseJsonlLine
 } from './jsonl-lines';
 import {
@@ -28,6 +30,10 @@ import {
     type ResolvedThinkingEffort
 } from './jsonl-metadata';
 import { getSessionNameFromRecord } from './jsonl-session';
+import {
+    readTranscriptScanCheckpoint,
+    writeTranscriptScanCheckpoint
+} from './transcript-scan-cache';
 
 export interface SpeedMetricsCollection {
     sessionAverage: SpeedMetrics;
@@ -42,6 +48,12 @@ export interface TranscriptAnalysisOptions {
     includeCompactionStats?: boolean;
     includeThinkingEffort?: boolean;
     includeSessionName?: boolean;
+    /**
+     * Where to keep a checkpoint of the scan, so the next render reads only
+     * the records appended since. Without it every render reads the whole
+     * transcript. Speed metrics are still read in full.
+     */
+    scanCacheDir?: string;
 }
 
 export interface TranscriptAnalysis {
@@ -626,58 +638,298 @@ function createEmptyScanResult(options: TranscriptScanOptions, speedWindows: num
     };
 }
 
+/** What a scan collects from each record, apart from speed metrics. */
+interface RecordCollection {
+    tokens: boolean;
+    sessionDuration: boolean;
+    compaction: boolean;
+    thinkingEffort: boolean;
+    sessionName: boolean;
+}
+
+/**
+ * A checkpoint holds every part, whatever the render that saved it needed:
+ * the next render may need more, and the parts cost little next to parsing.
+ */
+const COLLECT_EVERY_RECORD_PART: RecordCollection = {
+    tokens: true,
+    sessionDuration: true,
+    compaction: true,
+    thinkingEffort: true,
+    sessionName: true
+};
+
+interface TranscriptRecordState {
+    token: TokenMetricState;
+    firstTimestampMs: number | null;
+    lastTimestampMs: number | null;
+    compaction: CompactionData;
+    thinkingEffort: ResolvedThinkingEffort | undefined;
+    sessionName: string | null;
+    automaticTitle: string | null;
+}
+
+function createTranscriptRecordState(): TranscriptRecordState {
+    return {
+        token: createTokenMetricState(),
+        firstTimestampMs: null,
+        lastTimestampMs: null,
+        compaction: createCompactionStats(),
+        thinkingEffort: undefined,
+        sessionName: null,
+        automaticTitle: null
+    };
+}
+
+function collectTranscriptRecord(
+    state: TranscriptRecordState,
+    data: TranscriptLine | null,
+    timestampMs: number | null,
+    collect: RecordCollection
+): void {
+    if (collect.tokens) {
+        collectTokenMetricRecord(state.token, data, timestampMs);
+    }
+    if (collect.sessionDuration && timestampMs !== null) {
+        state.firstTimestampMs ??= timestampMs;
+        state.lastTimestampMs = timestampMs;
+    }
+    if (collect.compaction) {
+        accumulateCompactionStats(state.compaction, data);
+    }
+    if (collect.thinkingEffort) {
+        const update = getThinkingEffortUpdate(data);
+        if (update) {
+            state.thinkingEffort = update.effort;
+        }
+    }
+    if (collect.sessionName) {
+        state.sessionName = getSessionNameFromRecord(data) ?? state.sessionName;
+        state.automaticTitle = getSessionNameFromRecord(data, 'ai-title') ?? state.automaticTitle;
+    }
+}
+
+/** Finishes the token totals in place, so save a state before building a result from it. */
+function buildRecordScanResult(state: TranscriptRecordState, options: TranscriptScanOptions): TranscriptScanResult {
+    return {
+        tokenMetrics: options.includeTokenMetrics ? finishTokenMetrics(state.token) : null,
+        sessionDuration: options.includeSessionDuration
+            ? formatSessionDuration(state.firstTimestampMs, state.lastTimestampMs)
+            : null,
+        speedMetricsCollection: null,
+        compactionData: options.includeCompactionStats ? state.compaction : null,
+        thinkingEffort: options.includeThinkingEffort ? state.thinkingEffort : undefined,
+        sessionName: options.includeSessionName ? (state.sessionName ?? state.automaticTitle) : null
+    };
+}
+
+const SavedUsageTokensSchema = z.object({
+    input: z.number(),
+    output: z.number(),
+    creation: z.number(),
+    read: z.number()
+});
+
+const SavedRecordStateSchema = z.object({
+    token: z.object({
+        metrics: z.object({
+            inputTokens: z.number(),
+            outputTokens: z.number(),
+            cacheReadTokens: z.number(),
+            cacheCreationTokens: z.number(),
+            mostRecentMainChainUsage: SavedUsageTokensSchema.nullable(),
+            mostRecentTimestampMs: z.number().nullable(),
+            mostRecentPostCompactionUsage: SavedUsageTokensSchema.nullable(),
+            mostRecentPostCompactionTimestampMs: z.number().nullable()
+        }),
+        hasStopReasonField: z.boolean(),
+        countedOutputByMessageId: z.array(z.tuple([z.string(), z.number()])),
+        lastUsageEntry: z.object({
+            usage: SavedUsageTokensSchema,
+            stopReason: z.string().nullable().optional(),
+            timestampMs: z.number().nullable(),
+            isMainChain: z.boolean(),
+            messageId: z.string().nullable()
+        }).nullable(),
+        sawCompactBoundary: z.boolean(),
+        boundaryAfterLastUsage: z.boolean(),
+        lastCompactBoundaryPostTokens: z.number().nullable()
+    }),
+    firstTimestampMs: z.number().nullable(),
+    lastTimestampMs: z.number().nullable(),
+    compaction: z.object({
+        count: z.number(),
+        byTrigger: z.object({
+            auto: z.number(),
+            manual: z.number(),
+            unknown: z.number()
+        }),
+        tokensReclaimed: z.number()
+    }),
+    thinkingEffort: z.object({
+        value: z.string(),
+        known: z.boolean()
+    }).nullable(),
+    sessionName: z.string().nullable(),
+    automaticTitle: z.string().nullable()
+});
+
+type SavedRecordState = z.infer<typeof SavedRecordStateSchema>;
+
+function saveTranscriptRecordState(state: TranscriptRecordState): SavedRecordState {
+    const { token } = state;
+    return {
+        token: {
+            metrics: { ...token.metrics },
+            hasStopReasonField: token.hasStopReasonField,
+            countedOutputByMessageId: Array.from(token.countedOutputByMessageId),
+            lastUsageEntry: token.lastUsageEntry,
+            sawCompactBoundary: token.sawCompactBoundary,
+            boundaryAfterLastUsage: token.boundaryAfterLastUsage,
+            lastCompactBoundaryPostTokens: token.lastCompactBoundaryPostTokens
+        },
+        firstTimestampMs: state.firstTimestampMs,
+        lastTimestampMs: state.lastTimestampMs,
+        compaction: {
+            ...state.compaction,
+            byTrigger: { ...state.compaction.byTrigger }
+        },
+        thinkingEffort: state.thinkingEffort ?? null,
+        sessionName: state.sessionName,
+        automaticTitle: state.automaticTitle
+    };
+}
+
+/** The state a checkpoint saved, or null when it doesn't have this build's shape. */
+function restoreTranscriptRecordState(saved: unknown): TranscriptRecordState | null {
+    const parsed = SavedRecordStateSchema.safeParse(saved);
+    if (!parsed.success) {
+        return null;
+    }
+
+    const { token, thinkingEffort, ...rest } = parsed.data;
+    const { lastUsageEntry } = token;
+    return {
+        ...rest,
+        token: {
+            ...token,
+            countedOutputByMessageId: new Map(token.countedOutputByMessageId),
+            lastUsageEntry: lastUsageEntry
+                ? { ...lastUsageEntry, stopReason: lastUsageEntry.stopReason }
+                : null
+        },
+        thinkingEffort: thinkingEffort ?? undefined
+    };
+}
+
+/**
+ * Scan only the records appended since the last render's checkpoint, then
+ * save a new one. The result matches a scan of the whole file: a checkpoint is
+ * used only when the bytes before its offset are still the ones it was built
+ * from, and otherwise the scan starts from the first byte.
+ */
+async function scanTranscriptFromCheckpoint(
+    transcriptPath: string,
+    options: TranscriptScanOptions,
+    cacheDir: string
+): Promise<TranscriptScanResult> {
+    let fd: number | null = null;
+    try {
+        fd = fs.openSync(transcriptPath, 'r');
+        const stat = fs.fstatSync(fd, { bigint: true });
+        if (!stat.isFile()) {
+            return createEmptyScanResult(options, []);
+        }
+
+        const checkpoint = readTranscriptScanCheckpoint(cacheDir, transcriptPath, fd, stat);
+        const resumed = checkpoint ? restoreTranscriptRecordState(checkpoint.state) : null;
+        let state = resumed ?? createTranscriptRecordState();
+        const startOffset = resumed && checkpoint ? checkpoint.offset : 0;
+        let offset = startOffset;
+        let unfinishedLine: string | null = null;
+
+        for await (const { line, endOffset } of iterateJsonlLinesInRange(fd, startOffset, Number(stat.size))) {
+            if (endOffset === null) {
+                unfinishedLine = line;
+                break;
+            }
+
+            const data = parseJsonlLine(line) as TranscriptLine | null;
+            collectTranscriptRecord(state, data, parseTimestampMs(data?.timestamp), COLLECT_EVERY_RECORD_PART);
+            offset = endOffset;
+        }
+
+        const saved = saveTranscriptRecordState(state);
+        if (!resumed || offset !== startOffset) {
+            writeTranscriptScanCheckpoint(cacheDir, transcriptPath, fd, stat, { offset, state: saved });
+        }
+
+        // A whole-file scan counts a last line that has no LF yet when it
+        // parses, so count it too, but only in a copy: the rest of the line
+        // may still be on its way, and the next render reads it again.
+        if (unfinishedLine !== null) {
+            const data = parseJsonlLine(unfinishedLine) as TranscriptLine | null;
+            const copy = data === null
+                ? null
+                : restoreTranscriptRecordState(JSON.parse(JSON.stringify(saved)));
+            if (copy) {
+                collectTranscriptRecord(copy, data, parseTimestampMs(data?.timestamp), COLLECT_EVERY_RECORD_PART);
+                state = copy;
+            }
+        }
+
+        return buildRecordScanResult(state, options);
+    } catch {
+        return createEmptyScanResult(options, []);
+    } finally {
+        if (fd !== null) {
+            try {
+                fs.closeSync(fd);
+            } catch {
+                // Already closed; nothing else holds it.
+            }
+        }
+    }
+}
+
 async function scanTranscript(transcriptPath: string, options: TranscriptScanOptions): Promise<TranscriptScanResult> {
+    if (options.scanCacheDir !== undefined && !options.includeSpeedMetrics) {
+        return scanTranscriptFromCheckpoint(transcriptPath, options, options.scanCacheDir);
+    }
+
     const speedWindows = normalizeSpeedWindows(options.speedWindowSeconds);
     const emptyResult = createEmptyScanResult(options, speedWindows);
     if (!fs.existsSync(transcriptPath)) {
         return emptyResult;
     }
 
-    const tokenState = options.includeTokenMetrics ? createTokenMetricState() : null;
+    const collect: RecordCollection = {
+        tokens: options.includeTokenMetrics === true,
+        sessionDuration: options.includeSessionDuration === true,
+        compaction: options.includeCompactionStats === true,
+        thinkingEffort: options.includeThinkingEffort === true,
+        sessionName: options.includeSessionName === true
+    };
+    const recordState = createTranscriptRecordState();
     const speedState = options.includeSpeedMetrics ? createSpeedMetricCollector() : null;
-    const compactionData = options.includeCompactionStats ? createCompactionStats() : null;
     const referencedAgentIds = options.includeSpeedMetrics && options.includeSubagents
         ? new Set<string>()
         : null;
-    let firstTimestampMs: number | null = null;
-    let lastTimestampMs: number | null = null;
-    let thinkingEffort: ResolvedThinkingEffort | undefined;
-    let sessionName: string | null = null;
-    let automaticTitle: string | null = null;
 
     try {
         for await (const line of iterateJsonlLines(transcriptPath)) {
             const data = parseJsonlLine(line) as TranscriptLine | null;
-            const needsTimestamp = options.includeSessionDuration === true
+            const needsTimestamp = collect.sessionDuration
                 || speedState !== null
                 || Boolean(data?.message?.usage);
             const timestampMs = needsTimestamp ? parseTimestampMs(data?.timestamp) : null;
 
-            if (tokenState) {
-                collectTokenMetricRecord(tokenState, data, timestampMs);
-            }
-            if (options.includeSessionDuration && timestampMs !== null) {
-                firstTimestampMs ??= timestampMs;
-                lastTimestampMs = timestampMs;
-            }
+            collectTranscriptRecord(recordState, data, timestampMs, collect);
             if (speedState) {
                 collectSpeedMetricRecord(speedState, data, timestampMs, true);
             }
             if (referencedAgentIds) {
                 collectAgentIds(data, referencedAgentIds);
-            }
-            if (compactionData) {
-                accumulateCompactionStats(compactionData, data);
-            }
-            if (options.includeThinkingEffort) {
-                const update = getThinkingEffortUpdate(data);
-                if (update) {
-                    thinkingEffort = update.effort;
-                }
-            }
-            if (options.includeSessionName) {
-                sessionName = getSessionNameFromRecord(data) ?? sessionName;
-                automaticTitle = getSessionNameFromRecord(data, 'ai-title') ?? automaticTitle;
             }
         }
 
@@ -703,14 +955,8 @@ async function scanTranscript(transcriptPath: string, options: TranscriptScanOpt
         }
 
         return {
-            tokenMetrics: tokenState ? finishTokenMetrics(tokenState) : null,
-            sessionDuration: options.includeSessionDuration
-                ? formatSessionDuration(firstTimestampMs, lastTimestampMs)
-                : null,
-            speedMetricsCollection,
-            compactionData,
-            thinkingEffort,
-            sessionName: sessionName ?? automaticTitle
+            ...buildRecordScanResult(recordState, options),
+            speedMetricsCollection
         };
     } catch {
         return emptyResult;
