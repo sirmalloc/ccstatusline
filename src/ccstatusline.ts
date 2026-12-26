@@ -45,6 +45,7 @@ import {
     getTerminalWidth
 } from './utils/terminal';
 import { sanitizeTerminalText } from './utils/terminal-sanitize';
+import { getTranscriptScanCacheDir } from './utils/transcript-scan-cache';
 import { fetchAccountEmail } from './utils/usage';
 import { prefetchUsageDataIfNeeded } from './utils/usage-prefetch';
 import { ensureWindowsUtf8CodePage } from './utils/windows-code-page';
@@ -148,7 +149,8 @@ async function renderMultipleLines(data: StatusJSON, rawData: Record<string, unk
             speedWindowSeconds: Array.from(requestedSpeedWindows),
             includeCompactionStats: hasCompactionWidget,
             includeThinkingEffort: needsTranscriptThinkingEffort,
-            includeSessionName: hasSessionNameWidget
+            includeSessionName: hasSessionNameWidget,
+            scanCacheDir: getTranscriptScanCacheDir()
         })
         : Promise.resolve(null);
     const [transcriptAnalysis, usageData, claudeStatusData, accountEmail] = await Promise.all([

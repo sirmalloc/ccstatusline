@@ -12,6 +12,7 @@ import {
 import {
     JSONL_READ_CHUNK_BYTES,
     iterateJsonlLines,
+    iterateJsonlLinesInRange,
     iterateJsonlLinesReverseSync,
     iterateJsonlLinesSync,
     parseJsonlLine
@@ -262,3 +263,99 @@ function nth<T>(items: readonly T[], index: number): T {
 
     return item;
 }
+
+describe('jsonl line streaming over a byte range', () => {
+    const tempRoots: string[] = [];
+
+    afterEach(() => {
+        while (tempRoots.length > 0) {
+            const root = tempRoots.pop();
+            if (root) {
+                fs.rmSync(root, { recursive: true, force: true });
+            }
+        }
+    });
+
+    function writeTemp(content: string | Buffer): string {
+        const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ccstatusline-jsonl-range-'));
+        tempRoots.push(root);
+        const filePath = path.join(root, 'session.jsonl');
+        fs.writeFileSync(filePath, content);
+        return filePath;
+    }
+
+    async function collectRange(filePath: string, start: number, end?: number): Promise<{ line: string; endOffset: number | null }[]> {
+        const fd = fs.openSync(filePath, 'r');
+        try {
+            const lines: { line: string; endOffset: number | null }[] = [];
+            for await (const entry of iterateJsonlLinesInRange(fd, start, end ?? fs.fstatSync(fd).size)) {
+                lines.push(entry);
+            }
+            return lines;
+        } finally {
+            fs.closeSync(fd);
+        }
+    }
+
+    it('reports where each line ends, counting CR and multi-byte bytes', async () => {
+        const filePath = writeTemp('{"a":"✓"}\r\n\n{"b":2}\n');
+
+        expect(await collectRange(filePath, 0)).toEqual([
+            { line: '{"a":"✓"}', endOffset: Buffer.byteLength('{"a":"✓"}\r\n') },
+            { line: '{"b":2}', endOffset: Buffer.byteLength('{"a":"✓"}\r\n\n{"b":2}\n') }
+        ]);
+    });
+
+    it('resumes at a reported offset with exactly the lines after it', async () => {
+        const filePath = writeTemp('{"a":1}\n{"b":2}\n{"c":3}\n');
+        const [first] = await collectRange(filePath, 0);
+
+        expect((await collectRange(filePath, first?.endOffset ?? 0)).map(entry => entry.line)).toEqual(['{"b":2}', '{"c":3}']);
+    });
+
+    it('marks a final line without an LF as unfinished', async () => {
+        const filePath = writeTemp('{"a":1}\n{"b":');
+
+        expect(await collectRange(filePath, 0)).toEqual([
+            { line: '{"a":1}', endOffset: 8 },
+            { line: '{"b":', endOffset: null }
+        ]);
+    });
+
+    it('stops at the end offset even when the file is longer', async () => {
+        const filePath = writeTemp('{"a":1}\n{"b":2}\n');
+
+        expect(await collectRange(filePath, 0, 8)).toEqual([{ line: '{"a":1}', endOffset: 8 }]);
+        expect(await collectRange(filePath, 8, 8)).toEqual([]);
+    });
+
+    it('strips a BOM only from the first line of the file', async () => {
+        const filePath = writeTemp('\ufeff{"a":1}\n\ufeff{"b":2}\n');
+        const lines = await collectRange(filePath, 0);
+
+        expect(lines.map(entry => entry.line)).toEqual(['{"a":1}', '\ufeff{"b":2}']);
+        expect((await collectRange(filePath, lines[0]?.endOffset ?? 0)).map(entry => entry.line)).toEqual(['\ufeff{"b":2}']);
+    });
+
+    it('reports offsets for records that span several read chunks', async () => {
+        const large = JSON.stringify({ text: 'é'.repeat(JSONL_READ_CHUNK_BYTES) });
+        const filePath = writeTemp(`${large}\n{"b":2}\n`);
+        const largeEnd = Buffer.byteLength(`${large}\n`);
+
+        expect((await collectRange(filePath, 0)).map(entry => entry.endOffset)).toEqual([largeEnd, largeEnd + 8]);
+        expect((await collectRange(filePath, largeEnd)).map(entry => entry.line)).toEqual(['{"b":2}']);
+    });
+
+    it('leaves the file descriptor open for the caller', async () => {
+        const filePath = writeTemp('{"a":1}\n');
+        const fd = fs.openSync(filePath, 'r');
+        try {
+            for await (const entry of iterateJsonlLinesInRange(fd, 0, 8)) {
+                expect(entry.endOffset).toBe(8);
+            }
+            expect(fs.fstatSync(fd).size).toBe(8);
+        } finally {
+            fs.closeSync(fd);
+        }
+    });
+});
