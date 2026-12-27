@@ -9,7 +9,10 @@ import {
     vi
 } from 'vitest';
 
-import { DEFAULT_SETTINGS } from '../../../types/Settings';
+import {
+    DEFAULT_SETTINGS,
+    type Settings
+} from '../../../types/Settings';
 import type { WidgetItem } from '../../../types/Widget';
 import {
     letReactCatchUp,
@@ -59,7 +62,7 @@ function createMockStdout(): CapturedWriteStream {
     });
 }
 
-function renderColorMenu(widgets: WidgetItem[]) {
+function renderColorMenu(widgets: WidgetItem[], settings: Settings = DEFAULT_SETTINGS) {
     const stdin = createMockStdin();
     const stdout = createMockStdout();
     const stderr = createMockStdout();
@@ -68,7 +71,7 @@ function renderColorMenu(widgets: WidgetItem[]) {
     const instance = render(
         React.createElement(ColorMenu, {
             widgets,
-            settings: DEFAULT_SETTINGS,
+            settings,
             onUpdate,
             onBack
         }),
@@ -87,6 +90,7 @@ function renderColorMenu(widgets: WidgetItem[]) {
         onUpdate,
         onBack,
         latestFrame: () => stripAnsi(stdout.getOutput().split('Configure Colors').at(-1) ?? ''),
+        output: () => stripAnsi(stdout.getOutput()),
         cleanup: () => {
             instance.unmount();
             instance.cleanup();
@@ -232,6 +236,102 @@ describe('ColorMenu', () => {
                 expect(menu.onUpdate).toHaveBeenCalled();
             });
             expect(menu.onUpdate.mock.calls[0]?.[0]?.[0]).toMatchObject({ id: '1', bold: true });
+        } finally {
+            menu.cleanup();
+        }
+    });
+
+    // Ink hands a paste to the menu as one input rather than a key at a time
+    it.each(['FF8800', '#ff8800'])('sets the hex color when %s is pasted', async (pasted) => {
+        const menu = renderColorMenu([{ id: '1', type: 'model' }], { ...DEFAULT_SETTINGS, colorLevel: 3 });
+
+        try {
+            await waitFor(() => {
+                expect(menu.latestFrame()).toContain('▶  1: Model');
+            });
+            menu.stdin.write('h');
+            await waitFor(() => {
+                expect(menu.latestFrame()).toContain('Enter 6-digit hex color code');
+            });
+
+            menu.stdin.write(pasted);
+            await waitFor(() => {
+                expect(menu.latestFrame()).toContain('#FF8800');
+            });
+            menu.stdin.write('\r');
+            await waitFor(() => {
+                expect(menu.onUpdate).toHaveBeenCalled();
+            });
+
+            expect(menu.onUpdate.mock.calls[0]?.[0]).toEqual([{ id: '1', type: 'model', color: 'hex:FF8800' }]);
+        } finally {
+            menu.cleanup();
+        }
+    });
+
+    it.each([
+        { name: 'other text around the color', input: 'hex:FF8800' },
+        { name: 'a key sequence Ink does not recognize', input: '\x1B[97;5u' }
+    ])('takes no hex digits from $name', async ({ input }) => {
+        const menu = renderColorMenu([{ id: '1', type: 'model' }], { ...DEFAULT_SETTINGS, colorLevel: 3 });
+
+        try {
+            await waitFor(() => {
+                expect(menu.latestFrame()).toContain('▶  1: Model');
+            });
+            menu.stdin.write('h');
+            await waitFor(() => {
+                expect(menu.latestFrame()).toContain('Enter 6-digit hex color code');
+            });
+
+            menu.stdin.write(input);
+            await letReactCatchUp();
+
+            expect(menu.latestFrame()).toContain('#______');
+        } finally {
+            menu.cleanup();
+        }
+    });
+
+    it('sets a custom gradient from pasted start and end colors', async () => {
+        const menu = renderColorMenu([{ id: '1', type: 'model' }]);
+
+        try {
+            await waitFor(() => {
+                expect(menu.latestFrame()).toContain('▶  1: Model');
+            });
+            menu.stdin.write('g');
+            await waitFor(() => {
+                expect(menu.output()).toContain('Select Gradient');
+            });
+            // Up from the first preset wraps to the Custom entry
+            menu.stdin.write('\x1B[A');
+            await waitFor(() => {
+                expect(menu.output()).toContain('▶ Custom (enter two hex stops)');
+            });
+            menu.stdin.write('\r');
+            await waitFor(() => {
+                expect(menu.output()).toContain('Enter START hex color');
+            });
+
+            menu.stdin.write('FF0000');
+            await waitFor(() => {
+                expect(menu.output()).toContain('#FF0000');
+            });
+            menu.stdin.write('\r');
+            await waitFor(() => {
+                expect(menu.output()).toContain('Enter END hex color');
+            });
+            menu.stdin.write('0000FF');
+            await waitFor(() => {
+                expect(menu.output()).toContain('#0000FF');
+            });
+            menu.stdin.write('\r');
+            await waitFor(() => {
+                expect(menu.onUpdate).toHaveBeenCalled();
+            });
+
+            expect(menu.onUpdate.mock.calls[0]?.[0]).toEqual([{ id: '1', type: 'model', color: 'gradient:FF0000-0000FF' }]);
         } finally {
             menu.cleanup();
         }

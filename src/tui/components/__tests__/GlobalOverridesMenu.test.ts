@@ -429,6 +429,75 @@ describe('GlobalOverridesMenu', () => {
         }
     });
 
+    it('sets a custom override gradient from pasted start and end colors', async () => {
+        const stdin = createMockStdin();
+        const stdout = createMockStdout();
+        const stderr = createMockStdout();
+        const onUpdate = vi.fn();
+        const onBack = vi.fn();
+
+        const instance = render(
+            React.createElement(GlobalOverridesMenu, {
+                settings: { ...DEFAULT_SETTINGS, colorLevel: 3 },
+                onUpdate,
+                onBack
+            }),
+            {
+                stdin,
+                stdout,
+                stderr,
+                debug: true,
+                exitOnCtrlC: false,
+                patchConsole: false
+            }
+        );
+        const output = () => stripAnsi(stdout.getOutput());
+
+        try {
+            await waitFor(() => {
+                expect(output()).toContain('Minimalist Mode:');
+            });
+            stdin.write('g');
+            await waitFor(() => {
+                expect(output()).toContain('Select Gradient - Override FG Color');
+            });
+            // Up from the first preset wraps to the Custom entry
+            stdin.write('\x1B[A');
+            await waitFor(() => {
+                expect(output()).toContain('▶ Custom (enter two hex stops)');
+            });
+            stdin.write('\r');
+            await waitFor(() => {
+                expect(output()).toContain('Enter START hex color');
+            });
+
+            // Ink hands each paste to the menu as one input rather than a key at a time
+            stdin.write('FF0000');
+            await waitFor(() => {
+                expect(output()).toContain('#FF0000');
+            });
+            stdin.write('\r');
+            await waitFor(() => {
+                expect(output()).toContain('Enter END hex color');
+            });
+            stdin.write('0000FF');
+            await waitFor(() => {
+                expect(output()).toContain('#0000FF');
+            });
+            stdin.write('\r');
+
+            await waitFor(() => {
+                expect(onUpdate).toHaveBeenCalledWith(expect.objectContaining({ overrideForegroundColor: 'gradient:FF0000-0000FF' }));
+            });
+        } finally {
+            instance.unmount();
+            instance.cleanup();
+            stdin.destroy();
+            stdout.destroy();
+            stderr.destroy();
+        }
+    });
+
     it('clears the foreground override when (x) is pressed', async () => {
         const stdin = createMockStdin();
         const stdout = createMockStdout();
