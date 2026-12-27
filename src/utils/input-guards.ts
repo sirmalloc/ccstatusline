@@ -25,3 +25,12 @@ export const shouldInsertInput = (input: string, key: InputKeyLike): boolean => 
 
     return !CONTROL_CHAR_REGEX.test(input);
 };
+
+const HEX_COLOR_LENGTH = 6;
+
+// A pasted color arrives as one input. Anything else is ignored as a whole, since
+// picking hex digits out of other text would make up a color
+export function appendHexColorInput(hex: string, input: string): string {
+    const digits = /^#?([0-9A-F]+)$/i.exec(input)?.[1] ?? '';
+    return (hex + digits.toUpperCase()).slice(0, HEX_COLOR_LENGTH);
+}
