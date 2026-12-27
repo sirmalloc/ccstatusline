@@ -1202,6 +1202,9 @@ function getAccountEmailPath(tokenHash: string, suffix: 'json' | 'lock' | 'infli
 }
 
 const ProfileApiResponseSchema = z.looseObject({ account: z.looseObject({ email: z.string().min(1).nullable().optional() }).nullable().optional() });
+// The plan of the account (Max, Pro, Enterprise, Team), parsed apart from the
+// email so that neither part's absence costs the other.
+const ProfileOrganizationTypeSchema = z.looseObject({ organization: z.looseObject({ organization_type: z.string().min(1).nullable().optional() }).nullable().optional() });
 // The fields Claude Code itself requires of this response, parsed apart from
 // the email so that neither part's absence costs the other.
 const ProfileAccountIdsSchema = z.looseObject({
@@ -1210,35 +1213,38 @@ const ProfileAccountIdsSchema = z.looseObject({
 });
 const CachedAccountEmailSchema = z.object({
     tokenHash: z.string(),
-    email: z.string().min(1)
+    email: z.string().min(1),
+    // Optional: entries written before the plan was cached have no plan.
+    organizationType: z.string().min(1).nullable().optional()
 });
 const AccountEmailLockSchema = z.object({
     blockedUntil: z.number(),
     tokenHash: z.string()
 });
 
-function readCachedAccountEmail(tokenHash: string): string | null {
+function readCachedAccountEmail(tokenHash: string): { email: string; organizationType: string | null } | null {
     try {
         const entry = parseJsonWithSchema(fs.readFileSync(getAccountEmailPath(tokenHash, 'json'), 'utf8'), CachedAccountEmailSchema);
         if (entry?.tokenHash === tokenHash) {
-            return entry.email;
+            return { email: entry.email, organizationType: entry.organizationType ?? null };
         }
     } catch {
         // Try a matching entry from the previous shared cache.
     }
     try {
         const entries = parseJsonWithSchema(fs.readFileSync(LEGACY_ACCOUNT_EMAIL_CACHE_FILE, 'utf8'), z.array(CachedAccountEmailSchema));
-        return entries?.find(entry => entry.tokenHash === tokenHash)?.email ?? null;
+        const entry = entries?.find(entry => entry.tokenHash === tokenHash);
+        return entry ? { email: entry.email, organizationType: entry.organizationType ?? null } : null;
     } catch {
         return null;
     }
 }
 
-function writeCachedAccountEmail(tokenHash: string, email: string, owner: string): void {
+function writeCachedAccountEmail(tokenHash: string, email: string, organizationType: string | null, owner: string): void {
     const cachePath = getAccountEmailPath(tokenHash, 'json');
     const tempPath = `${cachePath}.${owner}.tmp`;
     try {
-        fs.writeFileSync(tempPath, JSON.stringify({ tokenHash, email }), { mode: 0o600, flag: 'wx' });
+        fs.writeFileSync(tempPath, JSON.stringify({ tokenHash, email, organizationType }), { mode: 0o600, flag: 'wx' });
         fs.renameSync(tempPath, cachePath);
     } catch {
         // Ignore cache write errors.
@@ -1324,6 +1330,9 @@ function writeAccountEmailLock(tokenHash: string, blockedUntil: number): void {
 
 interface ProfileAnswer {
     email: string | null;
+    // The plan of the account the credentials belong to (e.g. claude_max), or
+    // null when the profile response does not name one
+    organizationType: string | null;
     // The account and organization, fingerprinted like the tokens so that
     // neither cache file names them
     accountKey: string | null;
@@ -1334,6 +1343,7 @@ function parseProfileAnswer(body: string): ProfileAnswer {
     const accountId = ids ? `${ids.organization.uuid}/${ids.account.uuid}` : null;
     return {
         email: parseJsonWithSchema(body, ProfileApiResponseSchema)?.account?.email ?? null,
+        organizationType: parseJsonWithSchema(body, ProfileOrganizationTypeSchema)?.organization?.organization_type ?? null,
         accountKey: accountId === null ? null : `account:${fingerprintUsageToken(accountId)}`
     };
 }
@@ -1368,9 +1378,9 @@ async function lookUpProfile(
         if (!ownsAccountEmailLease(tokenHash, owner)) {
             return null;
         }
-        const answer = response.kind === 'success' ? parseProfileAnswer(response.body) : { email: null, accountKey: null };
+        const answer = response.kind === 'success' ? parseProfileAnswer(response.body) : { email: null, organizationType: null, accountKey: null };
         if (answer.email !== null) {
-            writeCachedAccountEmail(tokenHash, answer.email, owner);
+            writeCachedAccountEmail(tokenHash, answer.email, answer.organizationType, owner);
         }
         if (answer.accountKey !== null) {
             storeUsageAccountEntry({ tokenHash, accountKey: answer.accountKey });
@@ -1428,11 +1438,18 @@ export async function fetchAccountEmail(): Promise<AccountEmailResult> {
     const tokenHash = getUsageCacheIdentity(credentials).preferredHash;
     const cached = readCachedAccountEmail(tokenHash);
     if (cached !== null) {
-        return { status: 'available', email: cached };
+        return { status: 'available', email: cached.email, organizationType: cached.organizationType };
     }
 
     const answer = await lookUpProfile(credentials, tokenHash, 'email', () => readCachedAccountEmail(tokenHash) !== null);
+    if (answer !== null) {
+        return answer.email === null
+            ? { status: 'unavailable' }
+            : { status: 'available', email: answer.email, organizationType: answer.organizationType };
+    }
     // Without an answer of its own, another render's may be cached
-    const email = answer ? answer.email : readCachedAccountEmail(tokenHash);
-    return email === null ? { status: 'unavailable' } : { status: 'available', email };
+    const cachedAfter = readCachedAccountEmail(tokenHash);
+    return cachedAfter === null
+        ? { status: 'unavailable' }
+        : { status: 'available', email: cachedAfter.email, organizationType: cachedAfter.organizationType };
 }

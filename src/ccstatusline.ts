@@ -128,7 +128,7 @@ async function renderMultipleLines(data: StatusJSON, rawData: Record<string, unk
     const hasCompactionWidget = lines.some(line => line.some(item => item.type === 'compaction-counter'));
     const hasThinkingEffortWidget = lines.some(line => line.some(item => item.type === 'thinking-effort'));
     const hasSessionNameWidget = lines.some(line => line.some(item => item.type === 'session-name'));
-    const hasAccountEmailWidget = lines.some(line => line.some(item => item.type === 'claude-account-email'));
+    const hasAccountIdentityWidget = lines.some(line => line.some(item => item.type === 'claude-account-email' || item.type === 'claude-account-plan'));
     const needsTranscriptThinkingEffort = hasThinkingEffortWidget
         && (!data.effort || !('level' in data.effort));
     const requestedSpeedWindows = new Set<number>();
@@ -155,7 +155,7 @@ async function renderMultipleLines(data: StatusJSON, rawData: Record<string, unk
         transcriptAnalysisPromise,
         prefetchUsageDataIfNeeded(lines, data),
         prefetchClaudeStatusIfNeeded(lines),
-        hasAccountEmailWidget ? fetchAccountEmail() : Promise.resolve(undefined)
+        hasAccountIdentityWidget ? fetchAccountEmail() : Promise.resolve(undefined)
     ]);
     const sessionForecast = computeSessionForecastIfNeeded(lines, usageData, getDefaultSessionUsageHistoryDeps(data, usageData));
 
