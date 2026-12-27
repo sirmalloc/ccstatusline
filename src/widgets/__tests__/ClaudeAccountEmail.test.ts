@@ -151,8 +151,8 @@ describe('ClaudeAccountEmailWidget', () => {
             'utf-8'
         );
 
-        expect(render({ accountEmail: { status: 'available', email: 'current@example.com' } })).toBe('Account: current@example.com');
-        expect(render({ accountEmail: { status: 'available', email: 'current@example.com' }, rawValue: true })).toBe('current@example.com');
+        expect(render({ accountEmail: { status: 'available', email: 'current@example.com', organizationType: null } })).toBe('Account: current@example.com');
+        expect(render({ accountEmail: { status: 'available', email: 'current@example.com', organizationType: null }, rawValue: true })).toBe('current@example.com');
     });
 
     it('falls back to .claude.json when there are no OAuth credentials', () => {
@@ -181,7 +181,7 @@ describe('ClaudeAccountEmailWidget', () => {
     it('shows the email of the live login when .claude.json has none', () => {
         process.env.CLAUDE_CONFIG_DIR = path.join(tempHomeDir, '.claude');
 
-        expect(render({ accountEmail: { status: 'available', email: 'current@example.com' } })).toBe('Account: current@example.com');
+        expect(render({ accountEmail: { status: 'available', email: 'current@example.com', organizationType: null } })).toBe('Account: current@example.com');
     });
 
     it('returns null when emailAddress is not a string', () => {

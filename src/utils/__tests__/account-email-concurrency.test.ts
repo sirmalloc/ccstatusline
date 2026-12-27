@@ -200,7 +200,7 @@ describe('account-email cross-process coordination', () => {
         }
         for (const token of ['first', 'second']) {
             expect(await startProbe(token, 'error').done).toEqual({
-                result: { status: 'available', email: `${token}@example.com` },
+                result: { status: 'available', email: `${token}@example.com`, organizationType: null },
                 requests: 0
             });
         }
@@ -214,7 +214,7 @@ describe('account-email cross-process coordination', () => {
         const probe = startProbe('incomplete', 'success');
         await waitForRequest(probe);
         probe.release();
-        expect((await probe.done).result).toEqual({ status: 'available', email: 'incomplete@example.com' });
+        expect((await probe.done).result).toEqual({ status: 'available', email: 'incomplete@example.com', organizationType: null });
         expect(fs.existsSync(leasePath)).toBe(false);
     });
 

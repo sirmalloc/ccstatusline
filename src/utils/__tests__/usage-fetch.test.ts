@@ -2548,8 +2548,8 @@ describe('fetchAccountEmail', () => {
                 target: 'account-email'
             });
 
-            expect(result.first).toEqual({ status: 'available', email: 'current@example.com' });
-            expect(result.second).toEqual({ status: 'available', email: 'current@example.com' });
+            expect(result.first).toEqual({ status: 'available', email: 'current@example.com', organizationType: 'claude_max' });
+            expect(result.second).toEqual({ status: 'available', email: 'current@example.com', organizationType: 'claude_max' });
             // The second call is answered from the cache
             expect(result.requestCount).toBe(1);
             expect(result.requestHost).toBe('api.anthropic.com');
@@ -2557,8 +2557,66 @@ describe('fetchAccountEmail', () => {
             expect(result.requestAuthorization).toBe('Bearer current-access-token');
             expect(readCacheFile(home.home, `account-email-${fingerprint('current-refresh-token')}.json`)).toEqual({
                 tokenHash: fingerprint('current-refresh-token'),
-                email: 'current@example.com'
+                email: 'current@example.com',
+                organizationType: 'claude_max'
             });
+        } finally {
+            harness.cleanup();
+        }
+    });
+
+    it('returns a null organizationType when the profile names no plan', () => {
+        const harness = createProbeHarness();
+
+        try {
+            const home = harness.createTokenHome('account-email-no-plan');
+            writeUsageCredentials(home.claudeConfig, {
+                accessToken: 'current-access-token',
+                refreshToken: 'current-refresh-token'
+            });
+
+            const result = harness.runProbe({
+                claudeConfigDir: home.claudeConfig,
+                home: home.home,
+                mode: 'success',
+                nowMs,
+                pathDir: home.bin,
+                responseBody: JSON.stringify({ account: { email: 'current@example.com' }, organization: { uuid: 'organization-uuid' } }),
+                target: 'account-email'
+            });
+
+            expect(result.first).toEqual({ status: 'available', email: 'current@example.com', organizationType: null });
+            expect(readCacheFile(home.home, `account-email-${fingerprint('current-refresh-token')}.json`)).toEqual({
+                tokenHash: fingerprint('current-refresh-token'),
+                email: 'current@example.com',
+                organizationType: null
+            });
+        } finally {
+            harness.cleanup();
+        }
+    });
+
+    it('keeps the email when organization_type is empty or malformed', () => {
+        const harness = createProbeHarness();
+
+        try {
+            const home = harness.createTokenHome('account-email-bad-plan');
+            writeUsageCredentials(home.claudeConfig, {
+                accessToken: 'current-access-token',
+                refreshToken: 'current-refresh-token'
+            });
+
+            const result = harness.runProbe({
+                claudeConfigDir: home.claudeConfig,
+                home: home.home,
+                mode: 'success',
+                nowMs,
+                pathDir: home.bin,
+                responseBody: JSON.stringify({ account: { email: 'current@example.com' }, organization: { organization_type: '' } }),
+                target: 'account-email'
+            });
+
+            expect(result.first).toEqual({ status: 'available', email: 'current@example.com', organizationType: null });
         } finally {
             harness.cleanup();
         }
@@ -2609,7 +2667,7 @@ describe('fetchAccountEmail', () => {
                 target: 'account-email'
             });
 
-            expect(result.first).toEqual({ status: 'available', email: 'current@example.com' });
+            expect(result.first).toEqual({ status: 'available', email: 'current@example.com', organizationType: null });
             expect(result.requestCount).toBe(0);
         } finally {
             harness.cleanup();
@@ -2639,11 +2697,12 @@ describe('fetchAccountEmail', () => {
                 target: 'account-email'
             });
 
-            expect(result.first).toEqual({ status: 'available', email: 'current@example.com' });
+            expect(result.first).toEqual({ status: 'available', email: 'current@example.com', organizationType: 'claude_max' });
             expect(result.requestCount).toBe(1);
             expect(readCacheFile(home.home, `account-email-${fingerprint('current-refresh-token')}.json`)).toEqual({
                 tokenHash: fingerprint('current-refresh-token'),
-                email: 'current@example.com'
+                email: 'current@example.com',
+                organizationType: 'claude_max'
             });
             expect(readCacheFile(home.home, 'account-email.json')).toEqual([
                 { tokenHash: fingerprint('previous-refresh-token'), email: 'previous@example.com' }
@@ -2711,11 +2770,11 @@ describe('fetchAccountEmail', () => {
             expect(heldOff.requestCount).toBe(0);
 
             const otherLogin = lookUpAt(nowMs + 10000, otherProfile.claudeConfig, 'other@example.com');
-            expect(otherLogin.first).toEqual({ status: 'available', email: 'other@example.com' });
+            expect(otherLogin.first).toEqual({ status: 'available', email: 'other@example.com', organizationType: 'claude_max' });
             expect(otherLogin.requestCount).toBe(1);
 
             const retried = lookUpAt(nowMs + 31000, home.claudeConfig, 'current@example.com');
-            expect(retried.first).toEqual({ status: 'available', email: 'current@example.com' });
+            expect(retried.first).toEqual({ status: 'available', email: 'current@example.com', organizationType: 'claude_max' });
             expect(retried.requestCount).toBe(1);
         } finally {
             harness.cleanup();
@@ -2801,7 +2860,7 @@ describe('fetchAccountEmail', () => {
             expect(render(shortBackoff, 'error', nowMs + 31000).requestCount).toBe(1);
             expect(render(longBackoff, 'unexpected', nowMs + 31000).requestCount).toBe(0);
             const recovered = render(longBackoff, 'success', nowMs + 121000);
-            expect(recovered.first).toEqual({ status: 'available', email: 'recovered@example.com' });
+            expect(recovered.first).toEqual({ status: 'available', email: 'recovered@example.com', organizationType: 'claude_max' });
             expect(recovered.requestCount).toBe(1);
         } finally {
             harness.cleanup();
@@ -2856,7 +2915,7 @@ describe('fetchAccountEmail', () => {
                 target: 'account-email'
             });
 
-            expect(result.first).toEqual({ status: 'available', email: 'current@example.com' });
+            expect(result.first).toEqual({ status: 'available', email: 'current@example.com', organizationType: 'claude_max' });
             expect(result.requestCount).toBe(1);
         } finally {
             harness.cleanup();
@@ -3154,7 +3213,7 @@ describe('lookUpUsageAccount', () => {
 
             const first = result.first as { account: { key: string } | null; accountEmail: unknown };
             expect(first.account?.key).toMatch(/^account:[0-9a-f]{16}$/);
-            expect(first.accountEmail).toEqual({ status: 'available', email: 'user@example.com' });
+            expect(first.accountEmail).toEqual({ status: 'available', email: 'user@example.com', organizationType: 'claude_max' });
             expect(result.second).toEqual(result.first);
             expect(profileRequests(result)).toBe(1);
         } finally {
@@ -3200,7 +3259,7 @@ describe('lookUpUsageAccount', () => {
                 profileReply: { mode: 'success', responseBody: JSON.stringify({ account: { uuid: 'account-uuid', email: 'user@example.com' } }) }
             });
 
-            expect(result.first).toEqual({ account: null, accountEmail: { status: 'available', email: 'user@example.com' } });
+            expect(result.first).toEqual({ account: null, accountEmail: { status: 'available', email: 'user@example.com', organizationType: null } });
             expect(result.second).toEqual(result.first);
             expect(profileRequests(result)).toBe(1);
             expect(readProfileLock(home.home, 'refresh-a')).toEqual({ tokenHash: fingerprint('refresh-a'), blockedUntil: nowSeconds + 30 });
