@@ -2,6 +2,7 @@ import * as fs from 'node:fs';
 import * as http from 'node:http';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import * as zlib from 'node:zlib';
 import {
     afterEach,
     beforeEach,
@@ -186,10 +187,12 @@ describe('claude-mem-cache', () => {
             expect(server.requests[0]?.url).toBe('/api/health');
             expect(server.requests[1]?.url).toBe('/api/search?format=json&project=demo-repo&limit=1');
 
+            expect(server.requests[0]?.headers['x-claude-mem-token']).toBeUndefined();
+            expect(server.requests[0]?.headers.authorization).toBeUndefined();
+            expect(server.requests[1]?.headers['x-claude-mem-token']).toBe('tok-123');
+            expect(server.requests[1]?.headers.authorization).toBe('Bearer tok-123');
             for (const recorded of server.requests) {
                 expect(recorded.headers['user-agent']).toBe('claude-mem-ccstatusline/0.1.0');
-                expect(recorded.headers['x-claude-mem-token']).toBe('tok-123');
-                expect(recorded.headers.authorization).toBe('Bearer tok-123');
                 expect(recorded.headers.origin).toBeUndefined();
                 expect(recorded.headers.referer).toBeUndefined();
                 const secFetchKeys = Object.keys(recorded.headers).filter(k => k.toLowerCase().startsWith('sec-fetch-'));
@@ -367,6 +370,117 @@ describe('claude-mem-cache', () => {
             expect(result?.status).toBe('online');
             expect(result?.project).toBe('my-repo');
             expect(result?.observationCount).toBe(3);
+        });
+    });
+
+    describe('hardened :37777 URL, health, and fail-closed project checks', () => {
+        it('rejects remote http, percent-encoded host, non-empty path, and unconfirmed health', async () => {
+            expect(validateWorkerBaseUrl('http://remote.example.com:37777', true)).toBeNull();
+            expect(validateWorkerBaseUrl('https://remote.example.com:37777', true)).toBe('https://remote.example.com:37777');
+            expect(validateWorkerBaseUrl('http://127.0.0.1:37777/subpath')).toBeNull();
+            expect(validateWorkerBaseUrl('http://127.0.0.1%2e:37777')).toBeNull();
+
+            const server = await startLoopbackServer((req, res) => {
+                if (req.url === '/api/health') {
+                    res.writeHead(200, { 'Content-Type': 'application/json' });
+                    res.end(JSON.stringify({}));
+                    return;
+                }
+                res.writeHead(200, { 'Content-Type': 'application/json' });
+                res.end(JSON.stringify({
+                    observations: [
+                        { id: 1, project: 'alpha-app' },
+                        { id: 2 }
+                    ],
+                    totalResults: 99
+                }));
+            });
+            serversToClose.push(server.close);
+
+            expect(await probeClaudeMemHealth({ baseUrl: server.baseUrl })).toBe(false);
+            expect(await fetchClaudeMemProjectObservationCount('alpha-app', { baseUrl: server.baseUrl })).toBe(1);
+            expect(await fetchClaudeMemProjectObservationCount('alpha\x7f', { baseUrl: server.baseUrl })).toBeNull();
+        });
+
+        it('rejects non-ASCII tokens, supports full ::ffff:127.0.0.0/104 range, and enforces Content-Length, zlib, and JSON depth <= 64', async () => {
+            // Non-ASCII token rejected from headers
+            const badHeaders = buildWorkerHeaders('tok-\u00e9');
+            expect(badHeaders['X-Claude-Mem-Token']).toBeUndefined();
+            expect(badHeaders.Authorization).toBeUndefined();
+
+            // Full ::ffff:127.0.0.0/104 IPv4-mapped IPv6 loopback range (dotted and hex)
+            expect(validateWorkerBaseUrl('http://[::ffff:127.0.0.1]:37777')).toBe('http://[::ffff:7f00:1]:37777');
+            expect(validateWorkerBaseUrl('http://[::ffff:127.255.255.254]:37777')).toBe('http://[::ffff:7fff:fffe]:37777');
+            expect(validateWorkerBaseUrl('http://[::ffff:7f01:203]:37777')).toBe('http://[::ffff:7f01:203]:37777');
+            expect(validateWorkerBaseUrl('http://[::ffff:8000:1]:37777')).toBeNull();
+
+            let mode: 'cl_mismatch' | 'gzip_ok' | 'gzip_bomb' | 'deflate_trunc' | 'deflate_trail' | 'depth_65' = 'gzip_ok';
+            const server = await startLoopbackServer((req, res) => {
+                if (req.url === '/api/health') {
+                    res.writeHead(200, { 'Content-Type': 'application/json' });
+                    res.end(JSON.stringify({ status: 'ok' }));
+                    return;
+                }
+                const payload = Buffer.from(JSON.stringify({
+                    observations: [{ id: 10, project: 'alpha-app' }],
+                    totalResults: 1,
+                }));
+                if (mode === 'cl_mismatch') {
+                    res.writeHead(200, { 'Content-Type': 'application/json', 'Content-Length': String(payload.length + 10) });
+                    res.end(payload);
+                    return;
+                }
+                if (mode === 'gzip_ok') {
+                    const gz = Buffer.concat([zlib.gzipSync(payload.subarray(0, 20)), zlib.gzipSync(payload.subarray(20))]);
+                    res.writeHead(200, { 'Content-Type': 'application/json', 'Content-Encoding': 'gzip', 'Content-Length': String(gz.length) });
+                    res.end(gz);
+                    return;
+                }
+                if (mode === 'gzip_bomb') {
+                    const big = Buffer.from('{"observations":[],"pad":"' + 'a'.repeat(1200) + '"}');
+                    const gz = Buffer.concat([zlib.gzipSync(big.subarray(0, 600)), zlib.gzipSync(big.subarray(600))]);
+                    res.writeHead(200, { 'Content-Type': 'application/json', 'Content-Encoding': 'gzip', 'Content-Length': String(gz.length) });
+                    res.end(gz);
+                    return;
+                }
+                if (mode === 'deflate_trunc') {
+                    const badDef = zlib.deflateSync(payload).subarray(0, -4);
+                    res.writeHead(200, { 'Content-Type': 'application/json', 'Content-Encoding': 'deflate', 'Content-Length': String(badDef.length) });
+                    res.end(badDef);
+                    return;
+                }
+                if (mode === 'deflate_trail') {
+                    const trailDef = Buffer.concat([zlib.deflateSync(payload), Buffer.from('garbage')]);
+                    res.writeHead(200, { 'Content-Type': 'application/json', 'Content-Encoding': 'deflate', 'Content-Length': String(trailDef.length) });
+                    res.end(trailDef);
+                    return;
+                }
+                if (mode === 'depth_65') {
+                    const deep = '['.repeat(65) + '1' + ']'.repeat(65);
+                    res.writeHead(200, { 'Content-Type': 'application/json', 'Content-Length': String(deep.length) });
+                    res.end(deep);
+                    return;
+                }
+            });
+            serversToClose.push(server.close);
+
+            mode = 'gzip_ok';
+            expect(await fetchClaudeMemProjectObservationCount('alpha-app', { baseUrl: server.baseUrl })).toBe(1);
+
+            mode = 'cl_mismatch';
+            expect(await fetchClaudeMemProjectObservationCount('alpha-app', { baseUrl: server.baseUrl })).toBeNull();
+
+            mode = 'gzip_bomb';
+            expect(await fetchClaudeMemProjectObservationCount('alpha-app', { baseUrl: server.baseUrl, maxResponseBytes: 512 })).toBeNull();
+
+            mode = 'deflate_trunc';
+            expect(await fetchClaudeMemProjectObservationCount('alpha-app', { baseUrl: server.baseUrl })).toBeNull();
+
+            mode = 'deflate_trail';
+            expect(await fetchClaudeMemProjectObservationCount('alpha-app', { baseUrl: server.baseUrl })).toBeNull();
+
+            mode = 'depth_65';
+            expect(await fetchClaudeMemProjectObservationCount('alpha-app', { baseUrl: server.baseUrl })).toBeNull();
         });
     });
 });
