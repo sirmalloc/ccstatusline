@@ -9,6 +9,7 @@ import {
     getVisibleText,
     replaceSpacesForOutput
 } from './utils/ansi';
+import { prefetchClaudeMemIfNeeded } from './utils/claude-mem-cache';
 import { prefetchClaudeStatusIfNeeded } from './utils/claude-service-status';
 import { updateColorMap } from './utils/colors';
 import { ZERO_COMPACTION_STATS } from './utils/compaction';
@@ -151,10 +152,11 @@ async function renderMultipleLines(data: StatusJSON, rawData: Record<string, unk
             includeSessionName: hasSessionNameWidget
         })
         : Promise.resolve(null);
-    const [transcriptAnalysis, usageData, claudeStatusData, accountEmail] = await Promise.all([
+    const [transcriptAnalysis, usageData, claudeStatusData, claudeMemData, accountEmail] = await Promise.all([
         transcriptAnalysisPromise,
         prefetchUsageDataIfNeeded(lines, data),
         prefetchClaudeStatusIfNeeded(lines),
+        prefetchClaudeMemIfNeeded(lines, data),
         hasAccountEmailWidget ? fetchAccountEmail() : Promise.resolve(undefined)
     ]);
     const sessionForecast = computeSessionForecastIfNeeded(lines, usageData, getDefaultSessionUsageHistoryDeps(data, usageData));
@@ -183,6 +185,7 @@ async function renderMultipleLines(data: StatusJSON, rawData: Record<string, unk
         usageData,
         sessionForecast,
         claudeStatusData,
+        claudeMemData,
         accountEmail,
         sessionDuration,
         transcriptSessionName: hasSessionNameWidget

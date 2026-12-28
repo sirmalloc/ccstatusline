@@ -49,6 +49,7 @@ export { BlockTimerWidget } from './BlockTimer';
 export { CurrentWorkingDirWidget } from './CurrentWorkingDir';
 export { ClaudeSessionIdWidget } from './ClaudeSessionId';
 export { ClaudeStatusWidget } from './ClaudeStatus';
+export { ClaudeMemWidget } from './ClaudeMem';
 export { JjBookmarksWidget } from './JjBookmarks';
 export { JjWorkspaceWidget } from './JjWorkspace';
 export { JjRootDirWidget } from './JjRootDir';
