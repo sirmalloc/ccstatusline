@@ -724,6 +724,75 @@ describe('config utilities', () => {
         expect(fs.readFileSync(settingsPath, 'utf-8')).toBe(original);
     });
 
+    // Permissions don't stop root, and Windows ignores them on directories
+    it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('uses the migration in memory when the settings file is a symlink into a read-only directory', async () => {
+        const { settingsPath, configDir } = getSettingsPaths();
+        const targetDir = path.join(MOCK_HOME_DIR, 'read-only-dotfiles');
+        const targetPath = path.join(targetDir, 'settings.json');
+        fs.mkdirSync(configDir, { recursive: true });
+        fs.mkdirSync(targetDir, { recursive: true });
+        const original = JSON.stringify({
+            version: 2,
+            lines: [[{ id: 'widget-1', type: 'git-branch', metadata: { hideNoGit: 'true' } }]],
+            colorLevel: 3
+        });
+        fs.writeFileSync(targetPath, original, 'utf-8');
+        fs.symlinkSync(targetPath, settingsPath);
+        fs.chmodSync(targetDir, 0o555);
+
+        try {
+            const settings = await loadSettings();
+
+            expect(settings.version).toBe(CURRENT_VERSION);
+            expect(settings.lines).toEqual([[{ id: 'widget-1', type: 'git-branch', metadata: { hide: 'no-git' } }]]);
+            expect(settings.colorLevel).toBe(3);
+            expect(settings.updatemessage).toBeUndefined();
+            expect(fs.readFileSync(targetPath, 'utf-8')).toBe(original);
+            expect(getConfigLoadError()).toBeNull();
+            expect(getConfigLoadNotice()).toBe('settings.json could not be updated after migrating');
+            expect(consoleErrorSpy).not.toHaveBeenCalled();
+        } finally {
+            fs.chmodSync(targetDir, 0o755);
+        }
+
+        // Once the directory is writable, the next load writes the migration
+        await loadSettings();
+
+        const migrated = JSON.parse(fs.readFileSync(targetPath, 'utf-8')) as { version?: number };
+        expect(migrated.version).toBe(CURRENT_VERSION);
+        expect(getConfigLoadNotice()).toBeNull();
+    });
+
+    it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('backs up the file as it is now when saving again after a save that could not replace it', async () => {
+        const { settingsPath, configDir } = getSettingsPaths();
+        const targetDir = path.join(MOCK_HOME_DIR, 'read-only-dotfiles');
+        const targetPath = path.join(targetDir, 'settings.json');
+        fs.mkdirSync(configDir, { recursive: true });
+        fs.mkdirSync(targetDir, { recursive: true });
+        const lines = [[{ id: 'widget-1', type: 'model' }]];
+        fs.writeFileSync(targetPath, JSON.stringify({ version: 2, lines, colorLevel: 3 }), 'utf-8');
+        fs.symlinkSync(targetPath, settingsPath);
+        fs.chmodSync(targetDir, 0o555);
+
+        let settings: Settings;
+        try {
+            settings = await loadSettings();
+            await expect(saveSettings(settings)).rejects.toThrow();
+            expect(getConfigLoadNotice()).toBe('settings.json could not be updated after migrating');
+        } finally {
+            fs.chmodSync(targetDir, 0o755);
+        }
+        const edited = JSON.stringify({ version: 2, lines, colorLevel: 1 });
+        fs.writeFileSync(targetPath, edited, 'utf-8');
+
+        await saveSettings(settings);
+
+        expect(fs.readFileSync(`${settingsPath}.v2.bak`, 'utf-8')).toBe(edited);
+        const saved = JSON.parse(fs.readFileSync(targetPath, 'utf-8')) as { version?: number };
+        expect(saved.version).toBe(CURRENT_VERSION);
+        expect(getConfigLoadNotice()).toBeNull();
+    });
+
     it('keeps the migration backup beside a symlinked settings file', async () => {
         const { settingsPath, configDir } = getSettingsPaths();
         const targetDir = path.join(MOCK_HOME_DIR, 'dotfiles', 'ccstatusline');
