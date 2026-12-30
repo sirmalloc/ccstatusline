@@ -339,7 +339,6 @@ export async function saveSettings(settings: Settings): Promise<SkippedWidgetHoo
         if (unmigrated) {
             await writeMigrationBackup(unmigrated.original, unmigrated.fromVersion, paths);
         }
-        unsavedMigration = null;
     }
 
     // Always include version when saving
@@ -349,6 +348,8 @@ export async function saveSettings(settings: Settings): Promise<SkippedWidgetHoo
     };
 
     await writeSettingsJson(settingsWithVersion, paths);
+    // Only now, so a save after one that failed here still backs up the file first
+    unsavedMigration = null;
 
     // Sync widget hooks to Claude settings
     try {
