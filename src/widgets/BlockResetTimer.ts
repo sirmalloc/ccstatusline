@@ -157,9 +157,12 @@ export class BlockResetTimerWidget implements Widget {
         if (dateMode) {
             const timezone = getUsageTimezone(item);
             const locale = getUsageLocale(item);
-            // A window from transcript blocks has no reported reset time, but
-            // its reset is just as known: the end of the block
-            const sessionResetAt = usageData.sessionResetAt ?? new Date(nowMs + window.remainingMs).toISOString();
+            // A transcript fallback may have a missing or invalid reported
+            // reset time. Its reset is the end of the resolved block instead.
+            const reportedResetAt = usageData.sessionResetAt;
+            const sessionResetAt = reportedResetAt && Number.isFinite(Date.parse(reportedResetAt))
+                ? reportedResetAt
+                : new Date(nowMs + window.remainingMs).toISOString();
             const resetAt = formatUsageResetAt(sessionResetAt, compact, timezone, locale, isUsage12HourClock(item));
             if (resetAt) {
                 return formatRawOrLabeledValue(item, this.getLabelPrefix(item), resetAt);

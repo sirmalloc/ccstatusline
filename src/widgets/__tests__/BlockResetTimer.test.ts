@@ -252,7 +252,7 @@ describe('BlockResetTimerWidget', () => {
         expect(mockFormatUsageResetAt).toHaveBeenCalledWith('2026-03-12T08:30:00.000Z', false, 'Asia/Tokyo', 'ja-JP', true);
     });
 
-    it('shows the transcript block\'s reset as a timestamp when no reset time is reported', () => {
+    it.each([undefined, '', 'not-a-date'])('shows the transcript block\'s reset as a timestamp for missing or invalid reported reset %s', (sessionResetAt) => {
         const widget = new BlockResetTimerWidget();
         vi.useFakeTimers({ now: new Date('2026-03-12T06:15:00.000Z') });
 
@@ -264,7 +264,7 @@ describe('BlockResetTimerWidget', () => {
 
             expect(render(widget,
                 { id: 'reset', type: 'reset-timer', metadata: { absolute: 'true' } },
-                { usageData: {}, blockMetrics }
+                { usageData: { sessionResetAt }, blockMetrics }
             )).toBe('Reset: 2026-03-12 10:00 UTC');
         } finally {
             vi.useRealTimers();
