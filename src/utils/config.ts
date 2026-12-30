@@ -40,9 +40,9 @@ function getDefaultSettingsPath(): string {
 
 let settingsPath = getDefaultSettingsPath();
 let lastLoadError: string | null = null;
-// Whether the last load couldn't back up a migration: its settings are in use, but the
-// file keeps the original until a backup of it can be written (see saveSettings)
-let unsavedMigration = false;
+// Why the last load couldn't write a migration, or null: its settings are in use, but
+// the file keeps the original until it can be backed up and replaced (see saveSettings)
+let unsavedMigration: string | null = null;
 
 export function getConfigLoadError(): string | null {
     return lastLoadError;
@@ -55,13 +55,13 @@ export function resolveConfigPath(filePath?: string): string {
 
 // Why the settings in use, though the user's own, differ from what the file holds
 export function getConfigLoadNotice(): string | null {
-    return unsavedMigration ? 'settings.json could not be backed up before migrating' : null;
+    return unsavedMigration;
 }
 
 export function initConfigPath(filePath?: string): void {
     settingsPath = resolveConfigPath(filePath);
     // A migration held for the previous file doesn't apply to this one
-    unsavedMigration = false;
+    unsavedMigration = null;
 }
 
 export function getConfigPath(): string {
@@ -236,14 +236,14 @@ async function writeDefaultSettings(paths: SettingsPaths): Promise<Settings> {
  * (see getConfigLoadError), and leaves the file untouched for the user to fix. The
  * file is written only when it is missing (first run), or when a readable config is
  * migrated to the current version AND the migrated result validates first AND the
- * original has been backed up beside it (see writeMigrationBackup). If that backup
- * can't be written, the migration is returned in memory only (see getConfigLoadNotice)
- * and the next load tries again. All writes go through writeSettingsJson, which is
- * atomic (temp file + rename).
+ * original has been backed up beside it (see writeMigrationBackup). If the backup or
+ * the migrated file can't be written, the migration is returned in memory only (see
+ * getConfigLoadNotice) and the next load tries again. All writes go through
+ * writeSettingsJson, which is atomic (temp file + rename).
  */
 export async function loadSettings(): Promise<Settings> {
     lastLoadError = null;
-    unsavedMigration = false;
+    unsavedMigration = null;
     const paths = getSettingsPaths();
 
     try {
@@ -297,20 +297,22 @@ export async function loadSettings(): Promise<Settings> {
         // Persist a migration only after the migrated result validates and the original
         // is backed up, so a migration can never overwrite the user's file unrecoverably.
         if (migratedFrom !== null) {
+            let failure = 'settings.json could not be backed up before migrating';
             try {
                 await writeMigrationBackup(original, migratedFrom, paths);
+                failure = 'settings.json could not be updated after migrating';
+                await writeSettingsJson(rawData, paths);
             } catch {
-                // Without the backup, the migration serves this run from memory and isn't
-                // written. Its update message waits as well, since counting it down rewrites
-                // the file.
-                unsavedMigration = true;
+                // Without the backup, or when the file can't be replaced (such as a symlink
+                // into a read-only directory), the migration serves this run from memory.
+                // Its update message waits as well, since counting it down rewrites the file.
+                unsavedMigration = failure;
                 const { updatemessage, ...migrated } = result.data;
                 return {
                     ...migrated,
                     lines: upgradeLegacyWidgetTypes(migrated.lines)
                 };
             }
-            await writeSettingsJson(rawData, paths);
         }
 
         return {
@@ -337,7 +339,7 @@ export async function saveSettings(settings: Settings): Promise<SkippedWidgetHoo
         if (unmigrated) {
             await writeMigrationBackup(unmigrated.original, unmigrated.fromVersion, paths);
         }
-        unsavedMigration = false;
+        unsavedMigration = null;
     }
 
     // Always include version when saving
@@ -464,10 +466,11 @@ export async function saveInstallationMetadata(metadata: InstallationMetadata | 
         console.error('Skipping installation-metadata write: settings.json is unreadable (left unchanged).');
         return;
     }
-    // Nor when the load just failed to back it up before migrating: writing would put
-    // the migration over it with no copy of the original
-    if (getConfigLoadNotice() !== null) {
-        console.error('Skipping installation-metadata write: settings.json could not be backed up before migrating (left unchanged).');
+    // Nor when the load just failed to write its migration: without a backup, writing
+    // would put the migration over it with no copy of the original
+    const notice = getConfigLoadNotice();
+    if (notice !== null) {
+        console.error(`Skipping installation-metadata write: ${notice} (left unchanged).`);
         return;
     }
 
