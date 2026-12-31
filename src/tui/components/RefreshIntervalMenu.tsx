@@ -5,6 +5,7 @@ import {
 } from 'ink';
 import React, { useState } from 'react';
 
+import type { BlockForecastMode } from '../../types/Settings';
 import { shouldInsertInput } from '../../utils/input-guards';
 
 import {
@@ -13,7 +14,7 @@ import {
 } from './List';
 
 type TtlField = 'gitCacheTtl' | 'customCommandCacheTtl' | 'terminalWidthCacheTtl';
-type ConfigureStatusLineValue = 'refreshInterval' | TtlField;
+type ConfigureStatusLineValue = 'refreshInterval' | TtlField | 'blockForecastMode';
 
 function getRefreshInputValue(interval: number | null): string {
     return interval === null ? '' : String(interval);
@@ -47,15 +48,22 @@ function getCacheTtlSublabel(ttlSeconds: number): string {
         : `(${ttlSeconds}s)`;
 }
 
+function getBlockForecastModeSublabel(mode: BlockForecastMode): string {
+    return mode === 'trapezoid'
+        ? '(Trapezoid 25-35m)'
+        : '(Standard 30m)';
+}
+
 // The refresh interval is part of Claude Code's statusLine setting, so it waits
-// for an install; the cache TTLs are ccstatusline's own settings.
+// for an install; the cache TTLs and forecast mode are ccstatusline's own settings.
 export function buildConfigureStatusLineItems(
     refreshInterval: number | null,
     supportsRefreshInterval: boolean,
     gitCacheTtlSeconds: number,
     customCommandCacheTtlSeconds: number,
     terminalWidthCacheTtlSeconds: number,
-    isClaudeInstalled = true
+    isClaudeInstalled = true,
+    blockForecastMode: BlockForecastMode = 'standard'
 ): ListEntry<ConfigureStatusLineValue>[] {
     return [
         {
@@ -84,6 +92,12 @@ export function buildConfigureStatusLineItems(
             sublabel: getCacheTtlSublabel(terminalWidthCacheTtlSeconds),
             value: 'terminalWidthCacheTtl',
             description: 'How long a cached "no TTY detected" result is trusted before re-probing the terminal width. Enter 0-300 seconds;\n0 disables the cache (always re-probes). A detected width is never cached across renders, only this no-TTY result is.'
+        },
+        {
+            label: '📈 Block Forecast Mode',
+            sublabel: getBlockForecastModeSublabel(blockForecastMode),
+            value: 'blockForecastMode',
+            description: 'How Block Forecast and Block Limit Timer weight recent usage. Press Enter to switch;\nStandard counts the last 30 minutes evenly. Trapezoid counts the last 25 in full and fades older usage out by 35, so a burst doesn\'t drop out all at once.'
         }
     ];
 }
@@ -159,10 +173,12 @@ export interface RefreshIntervalMenuProps {
     gitCacheTtlSeconds: number;
     customCommandCacheTtlSeconds: number;
     terminalWidthCacheTtlSeconds: number;
+    blockForecastMode?: BlockForecastMode;
     onUpdate: (interval: number | null) => void;
     onGitCacheTtlUpdate: (ttlSeconds: number) => void;
     onCustomCommandCacheTtlUpdate: (ttlSeconds: number) => void;
     onTerminalWidthCacheTtlUpdate: (ttlSeconds: number) => void;
+    onBlockForecastModeUpdate?: (mode: BlockForecastMode) => void;
     onBack: () => void;
 }
 
@@ -173,10 +189,12 @@ export const RefreshIntervalMenu: React.FC<RefreshIntervalMenuProps> = ({
     gitCacheTtlSeconds,
     customCommandCacheTtlSeconds,
     terminalWidthCacheTtlSeconds,
+    blockForecastMode = 'standard',
     onUpdate,
     onGitCacheTtlUpdate,
     onCustomCommandCacheTtlUpdate,
     onTerminalWidthCacheTtlUpdate,
+    onBlockForecastModeUpdate,
     onBack
 }) => {
     const [editingRefreshInterval, setEditingRefreshInterval] = useState(false);
@@ -343,7 +361,8 @@ export const RefreshIntervalMenu: React.FC<RefreshIntervalMenuProps> = ({
                         gitCacheTtlSeconds,
                         customCommandCacheTtlSeconds,
                         terminalWidthCacheTtlSeconds,
-                        isClaudeInstalled
+                        isClaudeInstalled,
+                        blockForecastMode
                     )}
                     onSelect={(value) => {
                         if (value === 'back') {
@@ -354,6 +373,11 @@ export const RefreshIntervalMenu: React.FC<RefreshIntervalMenuProps> = ({
                         if (value === 'refreshInterval') {
                             setRefreshInput(getRefreshInputValue(currentInterval));
                             setEditingRefreshInterval(true);
+                            return;
+                        }
+
+                        if (value === 'blockForecastMode') {
+                            onBlockForecastModeUpdate?.(blockForecastMode === 'standard' ? 'trapezoid' : 'standard');
                             return;
                         }
 

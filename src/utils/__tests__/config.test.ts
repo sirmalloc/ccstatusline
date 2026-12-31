@@ -373,6 +373,43 @@ describe('config utilities', () => {
         expect(merged.defaultSeparator).toBe('|');
     });
 
+    it('reads the block forecast mode, standard when an existing config has none', async () => {
+        const { settingsPath, configDir } = getSettingsPaths();
+        fs.mkdirSync(configDir, { recursive: true });
+
+        fs.writeFileSync(settingsPath, JSON.stringify({ version: CURRENT_VERSION, lines: [[]] }), 'utf-8');
+        expect((await loadSettings()).blockForecastMode).toBe('standard');
+        expect(getConfigLoadError()).toBeNull();
+
+        fs.writeFileSync(settingsPath, JSON.stringify({ version: CURRENT_VERSION, lines: [[]], blockForecastMode: 'trapezoid' }), 'utf-8');
+        expect((await loadSettings()).blockForecastMode).toBe('trapezoid');
+        expect(getConfigLoadError()).toBeNull();
+
+        fs.writeFileSync(settingsPath, JSON.stringify({ version: CURRENT_VERSION, lines: [[]], blockForecastMode: 'ewma' }), 'utf-8');
+        await loadSettings();
+        expect(getConfigLoadError()).not.toBeNull();
+    });
+
+    it('imports the block forecast mode, and keeps the current one in a merge without it', async () => {
+        const { configDir } = getSettingsPaths();
+        const importPath = path.join(configDir, 'forecast-import.json');
+        fs.mkdirSync(configDir, { recursive: true });
+        const importOver = async (current: Settings, imported: object, mode: 'replace' | 'merge') => {
+            fs.writeFileSync(importPath, JSON.stringify({ version: CURRENT_VERSION, lines: [[]], ...imported }), 'utf-8');
+            const validation = await validateImportFile(importPath);
+            if (validation.status !== 'valid') {
+                throw new Error('expected a valid import');
+            }
+            return applyImport(current, validation.data, mode, validation.presentKeys).blockForecastMode;
+        };
+        const trapezoid: Settings = { ...DEFAULT_SETTINGS, blockForecastMode: 'trapezoid' };
+
+        expect(await importOver(DEFAULT_SETTINGS, { blockForecastMode: 'trapezoid' }, 'merge')).toBe('trapezoid');
+        expect(await importOver(DEFAULT_SETTINGS, { blockForecastMode: 'trapezoid' }, 'replace')).toBe('trapezoid');
+        expect(await importOver(trapezoid, {}, 'merge')).toBe('trapezoid');
+        expect(await importOver(trapezoid, {}, 'replace')).toBe('standard');
+    });
+
     it('preserves local installation metadata during a replace import', () => {
         const installation: InstallationMetadata = {
             method: 'pinned',

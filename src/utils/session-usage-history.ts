@@ -11,7 +11,7 @@ import {
 } from './jsonl-lines';
 import {
     FUTURE_TOLERANCE_MS,
-    LOOKBACK_MS,
+    HISTORY_LOOKBACK_MS,
     type SessionUsageReading
 } from './session-forecast';
 import {
@@ -177,10 +177,11 @@ function readHistory(deps: SessionUsageHistoryDeps): SessionUsageHistory {
 }
 
 // Drops windows that have reset and readings from a clock that has since moved
-// back, and keeps only what the forecast can still use: the last reading first
-// seen at or before the lookback's start, and everything after it.
+// back, and keeps only what the forecast can still use in any mode: the last
+// reading first seen at or before the longest lookback's start, and everything
+// after it.
 function pruneWindows(windows: SessionUsageWindow[], nowMs: number): SessionUsageWindow[] {
-    const lookbackStartMs = nowMs - LOOKBACK_MS;
+    const lookbackStartMs = nowMs - HISTORY_LOOKBACK_MS;
     return windows
         .filter(usageWindow => usageWindow.resetAt > nowMs)
         .map((usageWindow) => {

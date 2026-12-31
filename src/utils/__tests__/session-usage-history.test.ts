@@ -302,10 +302,22 @@ describe('recordSessionUsageReading', () => {
 
         const readings = recordSessionUsageReading('/p', RESET_AT, 100, makeDeps(deps.files.get(CACHE_PATH)));
 
-        // Readings first seen at or before 12:47 are dropped except the last of them
-        // (12:47 itself), so 12:47 through 13:16 plus now remain.
-        expect(readings).toHaveLength(31);
-        expect(readings[0]?.[0]).toBe(NOW - 30 * MINUTE);
+        // Readings first seen at or before 12:42 are dropped except the last of them
+        // (12:42 itself), so 12:42 through 13:16 plus now remain.
+        expect(readings).toHaveLength(36);
+        expect(readings[0]?.[0]).toBe(NOW - 35 * MINUTE);
+    });
+
+    // Trapezoid mode looks back 35 minutes, and history doesn't depend on the mode
+    it('keeps readings from between 30 and 35 minutes ago', () => {
+        const readings: SessionUsageReading[] = [
+            [NOW - 36 * MINUTE, NOW - 33 * MINUTE, 10],
+            [NOW - 32 * MINUTE, NOW - 31 * MINUTE, 20],
+            [NOW - 30 * MINUTE, NOW - 10 * MINUTE, 30]
+        ];
+        const deps = makeDeps(history({ '/p': [{ resetAt: RESET_AT, readings }] }));
+
+        expect(recordSessionUsageReading('/p', RESET_AT, 42, deps)).toEqual([...readings, [NOW, NOW, 42]]);
     });
 
     it('drops readings from a clock that has since moved back', () => {

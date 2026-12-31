@@ -104,6 +104,18 @@ describe('computeSessionForecastIfNeeded', () => {
         expect(forecast?.limitInMs).toBeNull();
     });
 
+    it('forecasts in the mode given, standard by default', () => {
+        // 12% at once 28 minutes ago: all of it counts in standard mode, 70% in trapezoid
+        const stored = {
+            version: 1,
+            profiles: { [path.resolve(PROFILE)]: [{ resetAt: RESET_AT, readings: [[at(11, 0), at(12, 49), 30], [at(12, 49), at(13, 16), 42]] }] }
+        };
+        const lines: WidgetItem[][] = [[{ id: '1', type: 'block-forecast' }]];
+
+        expect(computeSessionForecastIfNeeded(lines, usageData, makeDeps(stored))?.projectedPercent).toBeCloseTo(83.2, 6);
+        expect(computeSessionForecastIfNeeded(lines, usageData, makeDeps(stored), 'trapezoid')?.projectedPercent).toBeCloseTo(42 + 8.4 * 103 / 30, 6);
+    });
+
     it('files readings under the Claude config directory and login', () => {
         const deps = makeDeps();
         deps.loginFingerprint = () => 'aaaaaaaaaaaaaaaa';

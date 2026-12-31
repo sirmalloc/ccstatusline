@@ -396,6 +396,34 @@ describe('App with a status line command it doesn\'t recognize as installed', ()
             rendered.cleanup();
         }
     });
+
+    it('switches the block forecast mode in Configure Status Line without leaving it, and saves it', async () => {
+        fs.writeFileSync(sandbox.settingsPath, JSON.stringify(DEFAULT_SETTINGS));
+        const rendered = renderApp();
+
+        try {
+            await waitFor(() => {
+                expect(rendered.getFrame()).toContain('📦 Install to Claude Code');
+            });
+            await pressKey(rendered, KEYS.down, '▶  🎨 Edit Colors');
+            await pressKey(rendered, KEYS.down, '▶  ⚡ Powerline Setup');
+            await pressKey(rendered, KEYS.down, '▶  💻 Terminal Options');
+            await pressKey(rendered, KEYS.down, '▶  🌐 Global Overrides');
+            await pressKey(rendered, KEYS.down, '▶  🔧 Configure Status Line');
+            await pressKey(rendered, KEYS.enter, '▶  🧮 Git Cache TTL');
+            await pressKey(rendered, KEYS.down, '▶  🔧 Custom Command Cache TTL');
+            await pressKey(rendered, KEYS.down, 'Terminal Width Cache TTL');
+            await pressKey(rendered, KEYS.down, '▶  📈 Block Forecast Mode (Standard 30m)');
+            await pressKey(rendered, KEYS.enter, '▶  📈 Block Forecast Mode (Trapezoid 25-35m)');
+            await pressKey(rendered, KEYS.escape, '▶  🔧 Configure Status Line');
+            await pressKey(rendered, KEYS.ctrlS, '✓ Configuration saved');
+
+            const saved = JSON.parse(fs.readFileSync(sandbox.settingsPath, 'utf-8')) as { blockForecastMode: string };
+            expect(saved.blockForecastMode).toBe('trapezoid');
+        } finally {
+            rendered.cleanup();
+        }
+    });
 });
 
 describe('Invalid-config TUI guards', () => {
