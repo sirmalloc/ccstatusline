@@ -514,6 +514,7 @@ If ccstatusline is useful to you, consider buying me a coffee:
 - [claude-carbon](https://github.com/gwittebolle/claude-carbon) - Live CO2 estimate for your Claude Code sessions, next to the cost. Ships a `--segment` mode built to embed as a Custom Command widget.
 - [claudenews](https://github.com/bhpark1013/claudenews) - Developer news in your status line while the agent works: Hacker News, GitHub Trending, and per-language sources, with optional translation and short summaries. Ships a `--segment` mode built to embed as a Custom Command widget.
 - [claude-eta](https://github.com/harshece16/claude-eta) - Predicts how long the current Claude Code turn and its running subagents will take, learned from your own session history. Zero tokens, one Python file; works as a Custom Command widget.
+- [Batti](https://github.com/harshece16/claude-batti) - Tints the terminal window of any Claude Code session that waits on you: a permission prompt, an error or a finished turn. Zero tokens, one Python file; `batti segment` works as a Custom Command widget that shows how many other sessions are waiting.
 
 ## 🙏 Acknowledgments
 
